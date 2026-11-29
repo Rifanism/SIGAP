@@ -1,0 +1,11 @@
+tanggal,kecamatan,kelurahan,alamat,lat,lon,penyebab,objek_terdampak,korban_jiwa,kerugian_juta,sumber_tipe,sumber_judul,sumber_url,petugas_input
+2025-06-14,Kemiling,Sumber Agung,Jl. Cik Ditiro Kec. Kemiling,-5.405408,105.203307,Listrik,Permukiman,0,120,BERITA,Arsip Berita Kebakaran Permukiman Kemiling 2025,,Seed Awal
+2025-09-08,Sukabumi,Sukabumi Indah,Jl. Pulau Tirtayasa Kec. Sukabumi,-5.421345,105.315471,Lain-Lain,Lahan/Kebun,0,15,BERITA,Kebakaran Lahan Musim Kemarau Sukabumi 2025,,Seed Awal
+2025-11-12,Bumi Waras,Sukaraja,Kelurahan Sukaraja Kec. Bumi Waras,-5.441447,105.284991,Listrik,Permukiman,1,200,BERITA,Kebakaran Rumah Tinggal Bumi Waras (RRI/Damkarmat 2025),https://rri.co.id,Seed Awal
+2026-08-15,Bumi Waras,Sukaraja,Kelurahan Sukaraja Kec. Bumi Waras,-5.444719,105.286363,Listrik,Industri/Gudang,0,1500,BERITA,Kebakaran Gudang Penyimpanan Makanan Beku di Sukaraja (Detik),https://detik.com,Seed Awal
+2026-08-21,Labuhan Ratu,Labuhan Ratu,Jl. Kencana Jaya Kec. Labuhan Ratu,-5.371628,105.257716,Lain-Lain,Lahan/Kebun,0,10,BERITA,Kebakaran Lahan Terbuka Pembakaran Sampah Labuhan Ratu (Kompas),https://kompas.com,Seed Awal
+2026-08-21,Kemiling,Kedaung,Jl. Terusan Ragom Gawi III Kel. Kedaung,-5.399441,105.208386,Lain-Lain,Lahan/Kebun,0,12,BERITA,Kebakaran Lahan Kedaung Kemiling (Kompas),https://kompas.com,Seed Awal
+2026-10-11,Teluk Betung Timur,Way Tataan,Jl. RE Martadinata RT 03 Kel. Way Tataan,-5.470064,105.239671,Lain-Lain,Lahan/Kebun,0,5,BERITA,Kebakaran Lahan Kosong Jl. RE Martadinata (Tribrata/Polri),https://polri.go.id,Seed Awal
+2026-11-05,Sukarame,Sukarame Baru,Jl. Pulau Singkep Perumahan Bumi Sukarame,-5.380032,105.300628,Listrik,Ruko/Niaga,0,85,BERITA,Kebakaran Pangkalan Gas LPG Bumi Sukarame (Pikiran Lampung),https://pikiranlampung.com,Seed Awal
+2026-11-10,Enggal,Pelita,Jl. Jenderal Suprapto Gang Kenari Kel. Pelita,-5.421463,105.264343,Listrik,Permukiman,0,150,BERITA,Kebakaran Rumah Semipermanen Dua Lantai di Enggal (Rilis.id),https://rilis.id,Seed Awal
+2026-11-14,Teluk Betung Utara,Sumur Batu,Jl. Ciptomangunkusumo Kel. Sumur Batu,-5.434696,105.262121,Rokok,Bangunan Kosong,0,40,BERITA,Kebakaran Bangunan Kosong Jl. Ciptomangunkusumo (Pikiran Lampung),https://pikiranlampung.com,Seed Awal

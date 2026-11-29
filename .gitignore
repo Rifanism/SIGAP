@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Build outputs & TypeScript caches
+dist/
+*.tsbuildinfo
+
+# Logs & OS / Editor files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# SQLite runtime database & WAL lock files
+data/webgis.db
+data/webgis.db-shm
+data/webgis.db-wal
+
+# Raw GIS source datasets (preprocessed runtime files live in data/processed/)
+shapefiles/
+shapefiles2/
+geojson/
+
+# Reference screenshots & temporary AI inspection artifacts
+dataset_kebakaran_pertahun/
+.taste-skill/

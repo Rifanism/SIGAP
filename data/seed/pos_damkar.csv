@@ -1,0 +1,7 @@
+nama_pos,kecamatan,alamat,lat,lon,jumlah_armada,kapasitas_air_liter,telepon,status_aktif,catatan
+Mako Pusat Damkarmat Kota Bandar Lampung,Teluk Betung Utara,"Jl. Dr. Susilo No. 2, Sumur Batu, Kec. Teluk Betung Utara",-5.430241,105.262590,6,24000,(0721) 252741,1,Markas Komando Utama Damkarmat Kota Bandar Lampung
+Posko Siaga Damkar Kedaton,Kedaton,"Area Kantor Kecamatan Kedaton / Jl. Teuku Umar, Kec. Kedaton",-5.393374,105.261242,2,8000,(0721) 701113,1,Melayani Kedaton & backup Rajabasa (titik awal area posko; dapat digeser presisi di peta)
+Posko Siaga Damkar Sukarame,Sukarame,"Area Kantor Kecamatan Sukarame / Jl. Endro Suratmin, Kec. Sukarame",-5.376310,105.292601,2,8000,(0721) 782113,1,Melayani Sukarame & Way Halim (titik awal area posko; dapat digeser presisi di peta)
+Posko Siaga Damkar Kemiling,Kemiling,"Area Kantor Kecamatan Kemiling / Jl. Imam Bonjol, Kec. Kemiling",-5.399441,105.208386,2,8000,(0721) 271113,1,Melayani Kemiling & Langkapura (titik awal area posko; dapat digeser presisi di peta)
+Posko Siaga Damkar Panjang,Panjang,"Area Kantor Kecamatan Panjang / Jl. Yos Sudarso, Kec. Panjang",-5.483617,105.324685,2,10000,(0721) 311113,1,Melayani kawasan industri/pelabuhan Panjang & Bumi Waras (titik awal area posko; dapat digeser presisi di peta)
+Posko Siaga Damkar Teluk Betung Selatan,Teluk Betung Selatan,"Area Kantor Kecamatan Teluk Betung Selatan / Pesawahan",-5.445435,105.254169,1,5000,(0721) 481113,1,Melayani pesisir selatan & backup Teluk Betung Barat (titik awal area posko; dapat digeser presisi di peta)

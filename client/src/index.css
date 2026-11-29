@@ -1,0 +1,212 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+:root {
+  --ground: #f6f7f9;
+  --surface: #ffffff;
+  --raised: #f1f3f5;
+  --active: #e8ebee;
+  --border: #e5e7eb;
+  --rule: #eceef1;
+  --control: #cdced1;
+  --text: #131416;
+  --muted: #5d5f60;
+  --accent: #c4242a;
+  --accent-soft: #fef2f2;
+  --positive: #1e7b4f;
+  --negative: #c4242a;
+  --warning: #92400e;
+  --radius-sheet: 14px;
+  --radius-card: 10px;
+  --radius-control: 7px;
+  --sidebar-width: 256px;
+}
+
+@layer base {
+  body {
+    font-family: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    background-color: var(--ground);
+    color: var(--text);
+  }
+
+  .font-mono-num {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom select styling for crisp operational controls */
+.ui-select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%235d5f60' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 30px;
+}
+
+/* Smooth range slider (transparent track over custom flat fill bar) */
+.ui-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  height: 18px;
+  outline: none;
+  cursor: pointer;
+}
+
+.ui-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: var(--surface);
+  border: 2px solid var(--text);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease;
+}
+
+.ui-range:hover::-webkit-slider-thumb,
+.ui-range:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.12);
+  border-color: var(--accent);
+}
+
+.ui-range::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: var(--surface);
+  border: 2px solid var(--text);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease;
+}
+
+.ui-range:hover::-moz-range-thumb,
+.ui-range:focus-visible::-moz-range-thumb {
+  transform: scale(1.12);
+  border-color: var(--accent);
+}
+
+/* Clean Leaflet overrides matching framed-sheet operational UI */
+.leaflet-container {
+  font-family: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  background: #eef0f3;
+}
+
+.leaflet-map-pane,
+.leaflet-tile-pane {
+  will-change: transform;
+}
+
+.osm-crisp-tiles {
+  filter: saturate(85%) contrast(104%) brightness(101%);
+}
+
+/* Crisp zoom controls matching framed-sheet */
+.leaflet-touch .leaflet-bar,
+.leaflet-bar {
+  border: 1px solid var(--border) !important;
+  border-radius: 9px !important;
+  box-shadow: none !important;
+  overflow: hidden;
+}
+
+.leaflet-bar a {
+  width: 30px !important;
+  height: 30px !important;
+  line-height: 28px !important;
+  color: var(--text) !important;
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  border-bottom: 1px solid var(--rule) !important;
+  font-weight: 500 !important;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.leaflet-bar a:last-child {
+  border-bottom: none !important;
+}
+
+.leaflet-bar a:hover {
+  background-color: var(--raised) !important;
+  color: var(--text) !important;
+}
+
+/* Smooth responsive interactive map markers */
+.map-marker-wrap {
+  background: transparent;
+  border: none;
+}
+
+.map-marker-badge {
+  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.34));
+  transition:
+    transform 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center center;
+}
+
+.map-marker-wrap:hover .map-marker-badge {
+  transform: scale(1.18) translateY(-1px);
+  filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.42));
+}
+
+.map-marker-wrap:active .map-marker-badge {
+  transform: scale(0.96);
+}
+
+.map-fire-badge {
+  filter: drop-shadow(0 1px 3px rgba(15, 23, 42, 0.25));
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center center;
+}
+
+.map-marker-wrap:hover .map-fire-badge {
+  transform: scale(1.26) translateY(-1px);
+  filter: drop-shadow(0 2px 5px rgba(196, 36, 42, 0.28));
+}
+
+.map-marker-wrap:active .map-fire-badge {
+  transform: scale(0.95);
+}
+
+/* Clean flat popups & tooltips */
+.leaflet-popup-content-wrapper {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 20px rgba(19, 20, 22, 0.08);
+  padding: 2px;
+}
+
+.leaflet-popup-tip {
+  border: 1px solid var(--border);
+}
+
+.leaflet-tooltip {
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  box-shadow: 0 3px 10px rgba(19, 20, 22, 0.08);
+  padding: 3px 7px;
+  font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+.kec-label-tooltip {
+  background: transparent;
+  border: none;
+  color: #131416;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  padding: 0;
+  box-shadow: none;
+  pointer-events: none;
+  text-shadow:
+    -1px -1px 0 rgba(255, 255, 255, 0.94),
+    1px -1px 0 rgba(255, 255, 255, 0.94),
+    -1px 1px 0 rgba(255, 255, 255, 0.94),
+    1px 1px 0 rgba(255, 255, 255, 0.94),
+    0 0 4px rgba(255, 255, 255, 0.95);
+}
+
+.kec-label-tooltip::before {
+  display: none;
+}
