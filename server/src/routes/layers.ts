@@ -4,6 +4,7 @@ import path from "node:path";
 import multer from "multer";
 import * as turf from "@turf/turf";
 import { PROCESSED_DIR, getDb } from "../db/database.js";
+import { requireAdmin } from "../middleware/requireAdmin.js";
 import { invalidateBoundaryCache } from "../services/boundaryValidator.js";
 import { getStaticContextLayer, invalidateCoverageCache } from "../services/roadNetworkService.js";
 import { normalizeKecamatan } from "../utils/kecamatanNormalizer.js";
@@ -144,7 +145,7 @@ router.get("/objek-vital", (_req, res) => {
  * Dynamic GeoJSON layer update: allows uploading an updated kecamatan GeoJSON from QGIS
  * without changing any application code.
  */
-router.post("/kecamatan/upload", upload.single("file"), (req, res) => {
+router.post("/kecamatan/upload", requireAdmin, upload.single("file"), (req, res) => {
   if (!req.file) {
     res.status(400).json({ error: "File GeoJSON wajib diunggah." });
     return;

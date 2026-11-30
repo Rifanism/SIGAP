@@ -1,4 +1,5 @@
 import type {
+  AuthUser,
   CoverageAnalysisResponse,
   FilterState,
   KecamatanGeoJSON,
@@ -9,9 +10,18 @@ import type {
   SystemConfig,
 } from "./types";
 
+let onUnauthorized: (() => void) | null = null;
+
+export function setUnauthorizedHandler(cb: (() => void) | null) {
+  onUnauthorized = cb;
+}
+
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { credentials: "same-origin", ...init });
   if (!res.ok) {
+    if (res.status === 401 && url !== "/api/auth/login") {
+      onUnauthorized?.();
+    }
     const errBody = await res.json().catch(() => ({}));
     throw new Error(errBody.error || `HTTP ${res.status}`);
   }
@@ -105,4 +115,25 @@ export const api = {
     jsonFetch<RekapBpsRow[]>(`/api/bps-rekap${tahun !== "all" ? `?tahun=${tahun}` : ""}`),
 
   getConfig: () => jsonFetch<SystemConfig>("/api/config"),
+
+  getAuthMe: () => jsonFetch<{ authenticated: boolean; user: AuthUser | null }>("/api/auth/me"),
+
+  login: (username: string, password: string) =>
+    jsonFetch<{ authenticated: boolean; user: AuthUser }>("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    }),
+
+  logout: () =>
+    jsonFetch<{ authenticated: boolean }>("/api/auth/logout", {
+      method: "POST",
+    }),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    jsonFetch<{ updated: boolean }>("/api/auth/change-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
 };

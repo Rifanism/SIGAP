@@ -13,6 +13,7 @@ import type {
 
 interface DataManagerModalProps {
   open: boolean;
+  adminUsername?: string;
   onClose: () => void;
   kecamatanGeo: KecamatanGeoJSON | null;
   kejadianList: KejadianKebakaran[];
@@ -25,7 +26,7 @@ interface DataManagerModalProps {
   onSaveSimStation: (sim: SimulationStation) => Promise<void>;
 }
 
-type TabId = "kejadian" | "pos";
+type TabId = "kejadian" | "pos" | "akun";
 
 const INPUT_CLASS =
   "h-9 w-full rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--ground)] px-2.5 text-[13px] text-[var(--text)] placeholder:text-[var(--muted)]/65 transition-colors hover:border-[var(--control)] focus:border-[var(--text)] focus:bg-[var(--surface)] focus:outline-none";
@@ -36,6 +37,7 @@ const LABEL_CLASS = "mb-1 block text-[11.5px] font-medium text-[var(--muted)]";
 
 export function DataManagerModal({
   open,
+  adminUsername,
   onClose,
   kecamatanGeo,
   kejadianList,
@@ -52,6 +54,7 @@ export function DataManagerModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [pwdForm, setPwdForm] = useState({ current: "", next: "", confirm: "" });
 
   const kecamatanNames = (kecamatanGeo?.features ?? []).map((f) => f.properties.nama_kecamatan).sort();
 
@@ -253,7 +256,8 @@ export function DataManagerModal({
             [
               ["kejadian", "Kejadian kebakaran", kejadianList.length],
               ["pos", "Pos damkar", posList.length],
-            ] as [TabId, string, number][]
+              ["akun", "Akun admin", null],
+            ] as [TabId, string, number | null][]
           ).map(([id, label, count]) => {
             const active = tab === id;
             return (
@@ -271,13 +275,15 @@ export function DataManagerModal({
                 }`}
               >
                 <span>{label}</span>
-                <span
-                  className={`tabular-nums rounded-full px-1.5 py-px text-[11px] ${
-                    active ? "bg-[var(--active)] text-[var(--text)]" : "bg-[var(--raised)] text-[var(--muted)]"
-                  }`}
-                >
-                  {count}
-                </span>
+                {count !== null && (
+                  <span
+                    className={`tabular-nums rounded-full px-1.5 py-px text-[11px] ${
+                      active ? "bg-[var(--active)] text-[var(--text)]" : "bg-[var(--raised)] text-[var(--muted)]"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                )}
                 <span
                   aria-hidden="true"
                   className={`absolute inset-x-0 bottom-0 h-[2px] rounded-full transition-[opacity,transform] duration-150 ${
@@ -847,6 +853,94 @@ export function DataManagerModal({
                 </div>
               </div>
             </div>
+          )}
+
+          {tab === "akun" && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setStatusMsg(null);
+                setErrorMsg(null);
+                if (pwdForm.next.length < 6) {
+                  setErrorMsg("Password baru minimal 6 karakter.");
+                  return;
+                }
+                if (pwdForm.next !== pwdForm.confirm) {
+                  setErrorMsg("Konfirmasi password baru tidak cocok.");
+                  return;
+                }
+                setSubmitting(true);
+                try {
+                  await api.changePassword(pwdForm.current, pwdForm.next);
+                  setPwdForm({ current: "", next: "", confirm: "" });
+                  notify("Password admin berhasil diperbarui.");
+                } catch (err) {
+                  fail(err);
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+              className="mx-auto max-w-md space-y-3 rounded-[10px] border border-[var(--border)] bg-[var(--ground)]/45 p-4"
+            >
+              <div>
+                <h3 className="text-[13.5px] font-semibold text-[var(--text)]">Keamanan Akun Admin</h3>
+                <p className="mt-0.5 text-[12px] text-[var(--muted)]">
+                  Sedang masuk sebagai <strong className="text-[var(--text)]">{adminUsername || "admin"}</strong>.
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor="pwd-current" className={LABEL_CLASS}>
+                  Password saat ini
+                </label>
+                <input
+                  id="pwd-current"
+                  type="password"
+                  required
+                  value={pwdForm.current}
+                  onChange={(e) => setPwdForm({ ...pwdForm, current: e.target.value })}
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="pwd-next" className={LABEL_CLASS}>
+                  Password baru (min. 6 karakter)
+                </label>
+                <input
+                  id="pwd-next"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={pwdForm.next}
+                  onChange={(e) => setPwdForm({ ...pwdForm, next: e.target.value })}
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="pwd-confirm" className={LABEL_CLASS}>
+                  Ulangi password baru
+                </label>
+                <input
+                  id="pwd-confirm"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={pwdForm.confirm}
+                  onChange={(e) => setPwdForm({ ...pwdForm, confirm: e.target.value })}
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex h-9 w-full items-center justify-center rounded-[var(--radius-control)] bg-[var(--accent)] px-3 text-[13px] font-medium text-white transition-[filter,transform] hover:brightness-95 active:scale-[0.99] disabled:opacity-55"
+              >
+                {submitting ? "Menyimpan..." : "Perbarui password"}
+              </button>
+            </form>
           )}
         </div>
       </div>

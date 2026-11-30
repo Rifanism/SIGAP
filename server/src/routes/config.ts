@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { DEFAULT_CONFIG, getSystemConfig, saveSystemConfig } from "../db/database.js";
+import { requireAdmin } from "../middleware/requireAdmin.js";
 
 const router = Router();
 
@@ -7,7 +8,7 @@ router.get("/", (_req, res) => {
   res.json(getSystemConfig());
 });
 
-router.put("/", (req, res) => {
+router.put("/", requireAdmin, (req, res) => {
   const current = getSystemConfig();
   const body = req.body ?? {};
   const next = {
@@ -27,7 +28,7 @@ router.put("/", (req, res) => {
   res.json(saveSystemConfig(next));
 });
 
-router.post("/reset", (_req, res) => {
+router.post("/reset", requireAdmin, (_req, res) => {
   res.json(saveSystemConfig(DEFAULT_CONFIG));
 });
 

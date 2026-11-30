@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { getDb } from "../db/database.js";
+import { requireAdmin } from "../middleware/requireAdmin.js";
 import { validatePointInBandarLampung } from "../services/boundaryValidator.js";
 import { analyzeBufferOnly, analyzeCoverage } from "../services/roadNetworkService.js";
 import { normalizeKecamatan } from "../utils/kecamatanNormalizer.js";
@@ -18,7 +19,7 @@ posDamkarRouter.get("/", (_req, res, next) => {
   }
 });
 
-posDamkarRouter.post("/", (req, res) => {
+posDamkarRouter.post("/", requireAdmin, (req, res) => {
   const db = getDb();
   const { nama_pos, kecamatan, alamat, lat, lon, jumlah_armada, kapasitas_air_liter, telepon, status_aktif, catatan } =
     req.body;
@@ -61,7 +62,7 @@ posDamkarRouter.post("/", (req, res) => {
   res.status(201).json(created);
 });
 
-posDamkarRouter.put("/:id", (req, res) => {
+posDamkarRouter.put("/:id", requireAdmin, (req, res) => {
   const db = getDb();
   const id = Number(req.params.id);
   const existing = db.prepare("SELECT * FROM pos_damkar WHERE id = ?").get(id) as PosDamkarRecord | undefined;
@@ -106,7 +107,7 @@ posDamkarRouter.put("/:id", (req, res) => {
   res.json(updated);
 });
 
-posDamkarRouter.delete("/:id", (req, res) => {
+posDamkarRouter.delete("/:id", requireAdmin, (req, res) => {
   const db = getDb();
   const id = Number(req.params.id);
   const info = db.prepare("DELETE FROM pos_damkar WHERE id = ?").run(id);

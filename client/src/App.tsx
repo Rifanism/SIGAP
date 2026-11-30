@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Database, PanelLeft } from "lucide-react";
+import { Database, Lock, LogOut, PanelLeft } from "lucide-react";
 import * as turf from "@turf/turf";
-import { api } from "./api";
+import { api, setUnauthorizedHandler } from "./api";
 import { findKecamatanAtPoint } from "./utils/boundary";
 import { MapView } from "./components/MapView";
 import { ControlSidebar } from "./components/ControlSidebar";
 import { DataManagerModal } from "./components/DataManagerModal";
+import { LoginModal } from "./components/LoginModal";
 import type {
   AppMode,
+  AuthUser,
   CoverageAnalysisResponse,
   FilterState,
   KecamatanGeoJSON,
@@ -49,6 +51,9 @@ export function App() {
   const [polygonColorMode, setPolygonColorMode] = useState<PolygonColorMode>("admin");
   const [showLeft, setShowLeft] = useState(true);
   const [managerOpen, setManagerOpen] = useState(false);
+  const [adminUser, setAdminUser] = useState<AuthUser | null>(null);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [loginReason, setLoginReason] = useState<string | null>(null);
 
   const [filters, setFilters] = useState<FilterState>({
     tahun: "all",
@@ -145,6 +150,38 @@ export function App() {
   useEffect(() => {
     loadMasterData();
   }, [loadMasterData]);
+
+  useEffect(() => {
+    api
+      .getAuthMe()
+      .then((res) => {
+        setAdminUser(res.authenticated ? res.user : null);
+      })
+      .catch(() => {
+        setAdminUser(null);
+      });
+
+    setUnauthorizedHandler(() => {
+      setAdminUser(null);
+      setManagerOpen(false);
+      setPickTarget(null);
+      setLoginReason("Sesi admin berakhir. Silakan masuk kembali.");
+      setLoginOpen(true);
+    });
+
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await api.logout();
+    } catch {
+      // ignore network error on logout
+    }
+    setAdminUser(null);
+    setManagerOpen(false);
+    setPickTarget(null);
+  }, []);
 
   useEffect(() => {
     loadFilteredSpatialData();
@@ -250,6 +287,11 @@ export function App() {
 
   const handleSaveSimulationPermanent = useCallback(
     async (sim: SimulationStation) => {
+      if (!adminUser) {
+        setLoginReason(null);
+        setLoginOpen(true);
+        return;
+      }
       let kecName = "Kota Bandar Lampung";
       if (kecamatanGeo) {
         const pt = turf.point([sim.lon, sim.lat]);
@@ -274,7 +316,7 @@ export function App() {
       setSimulationStations((prev) => prev.filter((s) => s.id !== sim.id));
       await handleDataChanged();
     },
-    [kecamatanGeo, handleDataChanged],
+    [adminUser, kecamatanGeo, handleDataChanged],
   );
 
   return (
@@ -382,14 +424,40 @@ export function App() {
 
           <span aria-hidden="true" className="h-4 w-px bg-[var(--border)]" />
 
-          <button
-            type="button"
-            onClick={() => setManagerOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--surface)] px-3 text-[12.5px] font-medium text-[var(--text)] transition-[background-color,border-color,transform] duration-150 hover:border-[var(--control)] hover:bg-[var(--raised)] active:scale-[0.98]"
-          >
-            <Database className="h-3.5 w-3.5 text-[var(--muted)]" strokeWidth={1.75} />
-            <span className="hidden sm:inline">Kelola Data</span>
-          </button>
+          {adminUser ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setManagerOpen(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--surface)] px-3 text-[12.5px] font-medium text-[var(--text)] transition-[background-color,border-color,transform] duration-150 hover:border-[var(--control)] hover:bg-[var(--raised)] active:scale-[0.98]"
+              >
+                <Database className="h-3.5 w-3.5 text-[var(--muted)]" strokeWidth={1.75} />
+                <span className="hidden sm:inline">Kelola Data</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                title={`Keluar (${adminUser.username})`}
+                aria-label="Keluar dari akun admin"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--muted)] transition-[background-color,border-color,color,transform] duration-150 hover:border-[var(--control)] hover:bg-[var(--raised)] hover:text-[var(--text)] active:scale-[0.98]"
+              >
+                <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span className="hidden md:inline">Keluar</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setLoginReason(null);
+                setLoginOpen(true);
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--surface)] px-3 text-[12.5px] font-medium text-[var(--text)] transition-[background-color,border-color,transform] duration-150 hover:border-[var(--control)] hover:bg-[var(--raised)] active:scale-[0.98]"
+            >
+              <Lock className="h-3.5 w-3.5 text-[var(--muted)]" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Login Admin</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -421,6 +489,7 @@ export function App() {
         <div className={`min-w-0 flex-1 pb-2 pr-2 transition-[padding] duration-200 ${showLeft ? "pl-2 md:pl-0" : "pl-2"}`}>
           <div className="relative h-full w-full overflow-hidden rounded-[var(--radius-sheet)] border border-[var(--border)] bg-[var(--surface)]">
             <MapView
+              isAdmin={Boolean(adminUser)}
               polygonColorMode={polygonColorMode}
               onChangePolygonColorMode={setPolygonColorMode}
               mode={mode}
@@ -453,7 +522,8 @@ export function App() {
       </main>
 
       <DataManagerModal
-        open={managerOpen}
+        open={managerOpen && Boolean(adminUser)}
+        adminUsername={adminUser?.username}
         onClose={() => setManagerOpen(false)}
         kecamatanGeo={kecamatanGeo}
         kejadianList={kejadianList}
@@ -467,6 +537,20 @@ export function App() {
         onClearPickedCoord={() => setPickedCoord(null)}
         onDataChanged={handleDataChanged}
         onSaveSimStation={handleSaveSimulationPermanent}
+      />
+
+      <LoginModal
+        open={loginOpen}
+        notice={loginReason}
+        onClose={() => {
+          setLoginOpen(false);
+          setLoginReason(null);
+        }}
+        onSuccess={(user) => {
+          setAdminUser(user);
+          setLoginOpen(false);
+          setLoginReason(null);
+        }}
       />
     </div>
   );

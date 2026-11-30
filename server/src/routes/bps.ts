@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { getDb } from "../db/database.js";
+import { requireAdmin } from "../middleware/requireAdmin.js";
 import { NAMA_BULAN } from "../utils/kecamatanNormalizer.js";
 import type { RekapBpsRecord } from "../types.js";
 
@@ -32,7 +33,7 @@ router.get("/", (req, res) => {
   res.json(enriched);
 });
 
-router.post("/", (req, res) => {
+router.post("/", requireAdmin, (req, res) => {
   const db = getDb();
   const {
     tahun,
@@ -86,7 +87,7 @@ router.post("/", (req, res) => {
   res.json(row);
 });
 
-router.delete("/:id", (req, res) => {
+router.delete("/:id", requireAdmin, (req, res) => {
   const db = getDb();
   const id = Number(req.params.id);
   const info = db.prepare("DELETE FROM rekap_bps_bulanan WHERE id = ?").run(id);

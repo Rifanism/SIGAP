@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { parse } from "csv-parse/sync";
+import { hashPassword } from "../services/authService.js";
 import { normalizeKecamatan } from "../utils/kecamatanNormalizer.js";
 import type { SystemConfig } from "../types.js";
 
@@ -122,6 +123,21 @@ function initSchema(db: DatabaseSync): void {
       key TEXT PRIMARY KEY,
       value_json TEXT NOT NULL,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      salt TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
 
@@ -261,6 +277,18 @@ function seedIfEmpty(db: DatabaseSync): void {
   if (!cfgRow) {
     db.prepare("INSERT INTO konfigurasi_sistem (key, value_json) VALUES ('system_config', ?)").run(
       JSON.stringify(DEFAULT_CONFIG),
+    );
+  }
+
+  const adminCount = (db.prepare("SELECT COUNT(*) AS cnt FROM admin_users").get() as { cnt: number }).cnt;
+  if (adminCount === 0) {
+    const defaultUsername = (process.env.ADMIN_USERNAME || "admin").trim();
+    const defaultPassword = process.env.ADMIN_PASSWORD || "admin123";
+    const { salt, hash } = hashPassword(defaultPassword);
+    db.prepare("INSERT INTO admin_users (username, password_hash, salt) VALUES (?, ?, ?)").run(
+      defaultUsername,
+      hash,
+      salt,
     );
   }
 }

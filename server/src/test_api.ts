@@ -13,6 +13,9 @@ async function runTests() {
     const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json());
     assert.equal(health.status, "ok");
 
+    const anonMe = await fetch(`${baseUrl}/api/auth/me`).then((r) => r.json());
+    assert.equal(anonMe.authenticated, false, "Unauthenticated user must see authenticated: false");
+
     const kecGeo = await fetch(`${baseUrl}/api/layers/kecamatan`).then((r) => r.json());
     assert.equal(kecGeo.type, "FeatureCollection");
     assert.equal(kecGeo.features.length, 20, "Must have 20 kecamatan of Kota Bandar Lampung");
@@ -28,10 +31,69 @@ async function runTests() {
     assert.ok(posList.length >= 1, "Must have seeded Pos Damkar");
     assert.equal("tipe" in posList[0], false, "Pos Damkar records must no longer carry tipe classification");
 
-    // Create and delete a temporary Pos Damkar without tipe
-    const createdPos = await fetch(`${baseUrl}/api/pos-damkar`, {
+    // Unauthenticated write requests must be rejected with 401
+    const unauthPos = await fetch(`${baseUrl}/api/pos-damkar`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nama_pos: "Pos Ilegal",
+        kecamatan: "Tanjung Karang Pusat",
+        lat: -5.419,
+        lon: 105.258,
+      }),
+    });
+    assert.equal(unauthPos.status, 401, "Unauthenticated POST /api/pos-damkar must return 401");
+
+    const unauthKej = await fetch(`${baseUrl}/api/kejadian`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tanggal: "2026-11-20",
+        kecamatan: "Tanjung Karang Pusat",
+        lat: -5.419,
+        lon: 105.258,
+      }),
+    });
+    assert.equal(unauthKej.status, 401, "Unauthenticated POST /api/kejadian must return 401");
+
+    const unauthCfg = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(unauthCfg.status, 401, "Unauthenticated PUT /api/config must return 401");
+
+    // Wrong password must return 401
+    const badLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "wrong-password" }),
+    });
+    assert.equal(badLogin.status, 401, "Invalid login must return 401");
+
+    // Valid admin login sets HttpOnly cookie
+    const adminUsername = process.env.ADMIN_USERNAME || "admin";
+    const adminPassword = process.env.ADMIN_PASSWORD || "admin123";
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: adminUsername, password: adminPassword }),
+    });
+    assert.equal(loginRes.status, 200, "Valid admin login must return 200");
+    const setCookie = loginRes.headers.get("set-cookie");
+    assert.ok(setCookie && setCookie.includes("sigap_session="), "Login must return sigap_session cookie");
+    const authCookie = setCookie.split(";")[0];
+
+    const authMe = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: authCookie },
+    }).then((r) => r.json());
+    assert.equal(authMe.authenticated, true);
+    assert.equal(authMe.user.username, adminUsername);
+
+    // Create and delete a temporary Pos Damkar without tipe (authenticated)
+    const createdPos = await fetch(`${baseUrl}/api/pos-damkar`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: authCookie },
       body: JSON.stringify({
         nama_pos: "Pos Uji Tunggal",
         kecamatan: "Tanjung Karang Pusat",
@@ -44,9 +106,13 @@ async function runTests() {
     assert.equal(createdPos.status, 201, "Creating unified Pos Damkar without tipe should succeed");
     const createdPosData = await createdPos.json();
     assert.equal("tipe" in createdPosData, false);
-    const delPosRes = await fetch(`${baseUrl}/api/pos-damkar/${createdPosData.id}`, { method: "DELETE" }).then((r) => r.json());
+    const delPosRes = await fetch(`${baseUrl}/api/pos-damkar/${createdPosData.id}`, {
+      method: "DELETE",
+      headers: { Cookie: authCookie },
+    }).then((r) => r.json());
     assert.equal(delPosRes.deleted, true);
 
+    // Public coverage simulation endpoints must still work without auth cookie
     const baseCov = await fetch(`${baseUrl}/api/coverage/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -68,7 +134,7 @@ async function runTests() {
     assert.equal(fastBuf.buffer_coverage_pct, baseCov.summary.buffer_coverage_pct);
     assert.equal(fastBuf.kecamatan_buffer.length, 20);
 
-    // Simulate adding a new Pos Damkar in Tanjung Karang Pusat / Enggal / Rajabasa
+    // Simulate adding a new Pos Damkar in Tanjung Karang Pusat / Enggal / Rajabasa (public simulation)
     const simCov = await fetch(`${baseUrl}/api/coverage/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -88,10 +154,10 @@ async function runTests() {
     );
     console.log("Simulated coverage:", simCov.summary);
 
-    // Create and delete a temporary kejadian (with required coordinates)
+    // Create and delete a temporary kejadian (with required coordinates, authenticated)
     const created = await fetch(`${baseUrl}/api/kejadian`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Cookie: authCookie },
       body: JSON.stringify({
         tanggal: "2026-11-20",
         kecamatan: "Tanjung Karang Pusat",
@@ -105,13 +171,16 @@ async function runTests() {
     assert.equal(created.kecamatan, "Tanjung Karang Pusat");
     assert.equal("akurasi_koordinat" in created, false, "akurasi_koordinat classification must be removed");
 
-    const delRes = await fetch(`${baseUrl}/api/kejadian/${created.id}`, { method: "DELETE" }).then((r) => r.json());
+    const delRes = await fetch(`${baseUrl}/api/kejadian/${created.id}`, {
+      method: "DELETE",
+      headers: { Cookie: authCookie },
+    }).then((r) => r.json());
     assert.equal(delRes.deleted, true);
 
-    // Negative tests: missing coordinates and out-of-bounds coordinates must be rejected with HTTP 400
+    // Negative tests (authenticated): missing coordinates and out-of-bounds coordinates must be rejected with HTTP 400
     const missingCoordKej = await fetch(`${baseUrl}/api/kejadian`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Cookie: authCookie },
       body: JSON.stringify({
         tanggal: "2026-11-20",
         kecamatan: "Tanjung Karang Pusat",
@@ -121,7 +190,7 @@ async function runTests() {
     assert.equal(missingCoordKej.status, 400, "Missing kejadian coordinates must return 400");
     const badKej = await fetch(`${baseUrl}/api/kejadian`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Cookie: authCookie },
       body: JSON.stringify({
         tanggal: "2026-11-20",
         kecamatan: "Tanjung Karang Pusat",
@@ -134,7 +203,7 @@ async function runTests() {
 
     const badPos = await fetch(`${baseUrl}/api/pos-damkar`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Cookie: authCookie },
       body: JSON.stringify({
         nama_pos: "Pos Luar Kota",
         kecamatan: "Kemiling",
@@ -154,6 +223,24 @@ async function runTests() {
       }),
     });
     assert.equal(badSim.status, 400, "Out-of-bounds simulation station must return 400");
+
+    // Logout must revoke session cookie
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: { Cookie: authCookie },
+    });
+    assert.equal(logoutRes.status, 200);
+    const afterLogoutWrite = await fetch(`${baseUrl}/api/pos-damkar`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: authCookie },
+      body: JSON.stringify({
+        nama_pos: "Pos Setelah Logout",
+        kecamatan: "Tanjung Karang Pusat",
+        lat: -5.419,
+        lon: 105.258,
+      }),
+    });
+    assert.equal(afterLogoutWrite.status, 401, "Revoked session cookie must return 401 after logout");
 
     console.log("ALL API & SPATIAL INTEGRATION TESTS PASSED");
   } finally {

@@ -3,6 +3,7 @@ import multer from "multer";
 import { parse } from "csv-parse/sync";
 import { stringify } from "csv-stringify/sync";
 import { getDb } from "../db/database.js";
+import { requireAdmin } from "../middleware/requireAdmin.js";
 import { validatePointInBandarLampung } from "../services/boundaryValidator.js";
 import { normalizeKecamatan } from "../utils/kecamatanNormalizer.js";
 import type { KejadianRecord } from "../types.js";
@@ -124,7 +125,7 @@ router.get("/export", (req, res) => {
   res.send(csv);
 });
 
-router.post("/", (req, res) => {
+router.post("/", requireAdmin, (req, res) => {
   const db = getDb();
   const {
     tanggal,
@@ -204,7 +205,7 @@ router.post("/", (req, res) => {
   res.status(201).json(created);
 });
 
-router.post("/import", upload.single("file"), (req, res) => {
+router.post("/import", requireAdmin, upload.single("file"), (req, res) => {
   if (!req.file) {
     res.status(400).json({ error: "File CSV wajib diunggah." });
     return;
@@ -288,7 +289,7 @@ router.post("/import", upload.single("file"), (req, res) => {
   }
 });
 
-router.delete("/:id", (req, res) => {
+router.delete("/:id", requireAdmin, (req, res) => {
   const db = getDb();
   const id = Number(req.params.id);
   const info = db.prepare("DELETE FROM kejadian_kebakaran WHERE id = ?").run(id);

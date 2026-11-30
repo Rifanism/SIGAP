@@ -34,6 +34,7 @@ import { buildChoroplethScale, getKecamatanAdminColor } from "../utils/choroplet
 import { simplifyPolygonTopology } from "../utils/topologySimplify";
 
 interface MapViewProps {
+  isAdmin: boolean;
   polygonColorMode: PolygonColorMode;
   onChangePolygonColorMode: (mode: PolygonColorMode) => void;
   mode: AppMode;
@@ -281,6 +282,7 @@ function KecamatanHud({
 }
 
 export function MapView({
+  isAdmin,
   polygonColorMode,
   onChangePolygonColorMode,
   mode,
@@ -1009,13 +1011,15 @@ export function MapView({
                   {sim.lat.toFixed(5)}, {sim.lon.toFixed(5)}
                 </div>
                 <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => onSaveSimulationPermanent(sim)}
-                    className="rounded-[6px] bg-[#1b6c80] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155666]"
-                  >
-                    Simpan ke DB
-                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => onSaveSimulationPermanent(sim)}
+                      className="rounded-[6px] bg-[#1b6c80] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155666]"
+                    >
+                      Simpan ke DB
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onRemoveSimulation(sim.id)}

@@ -147,3 +147,7 @@ export interface LayerVisibility {
 export type PolygonColorMode = "admin" | "choropleth";
 export type AppMode = "analyze" | "simulate";
 export type PickTarget = null | "kejadian" | "pos_damkar";
+
+export interface AuthUser {
+  username: string;
+}

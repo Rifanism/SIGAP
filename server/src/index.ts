@@ -9,6 +9,7 @@ import { posDamkarRouter, coverageRouter } from "./routes/posDamkar.js";
 import kejadianRouter from "./routes/kejadian.js";
 import bpsRouter from "./routes/bps.js";
 import configRouter from "./routes/config.js";
+import authRouter from "./routes/auth.js";
 
 const PORT = Number(process.env.PORT || 4000);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -24,6 +25,7 @@ export function createApp() {
     res.json({ status: "ok", service: "webgis-damkar-bandar-lampung" });
   });
 
+  app.use("/api/auth", authRouter);
   app.use("/api/layers", layersRouter);
   app.use("/api/pos-damkar", posDamkarRouter);
   app.use("/api/coverage", coverageRouter);
