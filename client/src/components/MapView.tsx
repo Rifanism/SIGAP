@@ -55,8 +55,6 @@ interface MapViewProps {
   objekVitalGeo: GeoJSON.FeatureCollection | null;
   choroplethCfg: SystemConfig["choropleth"];
   highlightedKecamatan: string | null;
-  mapError: string | null;
-  onDismissMapError: () => void;
   onMapClickCoordinate: (lat: number, lon: number) => void;
   onSelectKecamatan: (name: string | null) => void;
   onRemoveSimulation: (id: string) => void;
@@ -303,8 +301,6 @@ export function MapView({
   objekVitalGeo,
   choroplethCfg,
   highlightedKecamatan,
-  mapError,
-  onDismissMapError,
   onMapClickCoordinate,
   onSelectKecamatan,
   onRemoveSimulation,
@@ -549,32 +545,16 @@ export function MapView({
 
   return (
     <div className="relative h-full w-full">
-      {/* Top-center mode / error banners */}
-      {(mode === "simulate" || pickTarget !== null || mapError) && (
-        <div className="pointer-events-none absolute top-3 left-1/2 z-[1000] flex -translate-x-1/2 flex-col items-center gap-1.5">
-          {(mode === "simulate" || pickTarget !== null) && (
-            <div className="pointer-events-auto flex items-center gap-2 rounded-[8px] border border-[#1b6c80]/30 bg-[var(--surface)]/95 px-3 py-1.5 text-xs font-medium text-[var(--text)]">
-              <span className="inline-block h-2 w-2 rounded-full bg-[#1b6c80]" />
-              {pickTarget === "kejadian"
-                ? "Klik di dalam batas Bandar Lampung untuk koordinat kejadian"
-                : pickTarget === "pos_damkar"
-                  ? "Klik di dalam batas Bandar Lampung untuk titik Pos Damkar"
-                  : "Mode Simulasi aktif — klik wilayah kota untuk menempatkan Pos Simulasi"}
-            </div>
-          )}
-          {mapError && (
-            <div className="pointer-events-auto flex items-center gap-2 rounded-[8px] border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--accent)]">
-              <span>{mapError}</span>
-              <button
-                type="button"
-                onClick={onDismissMapError}
-                aria-label="Tutup pesan galat"
-                className="rounded p-0.5 text-[var(--accent)] hover:bg-[var(--accent)]/10"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
+      {/* Top-center active pick/simulation mode indicator */}
+      {(mode === "simulate" || pickTarget !== null) && (
+        <div className="pointer-events-none absolute top-3 left-1/2 z-[1000] -translate-x-1/2">
+          <div className="sigap-pill-enter pointer-events-auto flex items-center gap-2 rounded-[8px] border border-[#1b6c80]/30 bg-[var(--surface)]/95 px-3 py-1.5 text-xs font-medium text-[var(--text)]">
+            {pickTarget === "kejadian"
+              ? "Klik di dalam batas Bandar Lampung untuk koordinat kejadian"
+              : pickTarget === "pos_damkar"
+                ? "Klik untuk menempatkan titik Pos Damkar"
+                : "Klik untuk menempatkan Pos Simulasi"}
+          </div>
         </div>
       )}
 
@@ -1056,10 +1036,10 @@ export function MapView({
           }`}
         >
           <div className="overflow-hidden">
-            <div className="divide-y divide-[var(--rule)] border-t border-[var(--rule)] px-3">
+            <div className="space-y-2 border-t border-[var(--rule)] px-3 py-2.5">
               {layers.choropleth && (
-                <div className="py-2.5">
-                  <div className="mb-2 flex rounded-[7px] border border-[var(--border)] bg-[var(--ground)] p-0.5 text-[11px] font-medium">
+                <div className="space-y-2">
+                  <div className="flex rounded-[7px] border border-[var(--border)] bg-[var(--ground)] p-0.5 text-[11px] font-medium">
                     <button
                       type="button"
                       onClick={() => onChangePolygonColorMode("admin")}
@@ -1085,8 +1065,8 @@ export function MapView({
                   </div>
 
                   {polygonColorMode === "admin" ? (
-                    <div className="flex items-center gap-2 text-[11px] text-[var(--muted)]">
-                      <span className="flex shrink-0 -space-x-1">
+                    <div className="flex items-center gap-2 text-[11px] text-[var(--text)]">
+                      <span className="flex w-[18px] shrink-0 justify-center -space-x-1">
                         <span className="inline-block h-2.5 w-2.5 rounded-[2px] border border-slate-500/40 bg-[#efe8dc]" />
                         <span className="inline-block h-2.5 w-2.5 rounded-[2px] border border-slate-500/40 bg-[#dfe8f2]" />
                         <span className="inline-block h-2.5 w-2.5 rounded-[2px] border border-slate-500/40 bg-[#e0ece2]" />
@@ -1109,50 +1089,53 @@ export function MapView({
                 </div>
               )}
 
-              {layers.kejadianPoints && (
-                <div className="space-y-1 py-2.5">
-                  <div className="text-[11px] font-medium text-[var(--muted)]">Kebakaran</div>
-                  <div className="flex items-center gap-1.5 text-[11px]">
-                    <FireLegendIcon size={18} />
-                    <span>Titik Kebakaran</span>
-                  </div>
-                </div>
-              )}
-
-              {(layers.posDamkar || layers.bufferZone || layers.isochroneRoads || simulationStations.length > 0) && (
-                <div className="space-y-1.5 py-2.5">
-                  <div className="text-[11px] font-medium text-[var(--muted)]">Pos &amp; jangkauan</div>
+              {(layers.kejadianPoints || layers.posDamkar || simulationStations.length > 0 || layers.bufferZone) && (
+                <div className="space-y-1.5">
+                  {layers.kejadianPoints && (
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="flex w-[18px] shrink-0 justify-center">
+                        <FireLegendIcon size={18} />
+                      </span>
+                      <span>Titik Kebakaran</span>
+                    </div>
+                  )}
 
                   {layers.posDamkar && (
-                    <div className="flex items-center gap-1.5 text-[11px]">
-                      <StationLegendIcon kind="POS" size={18} />
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="flex w-[18px] shrink-0 justify-center">
+                        <StationLegendIcon kind="POS" size={18} />
+                      </span>
                       <span>Pos Damkar</span>
                     </div>
                   )}
 
                   {simulationStations.length > 0 && (
-                    <div className="flex items-center gap-1.5 text-[11px]">
-                      <StationLegendIcon kind="SIM" size={16} />
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="flex w-[18px] shrink-0 justify-center">
+                        <StationLegendIcon kind="SIM" size={16} />
+                      </span>
                       <span>Pos Simulasi</span>
                     </div>
                   )}
 
                   {layers.bufferZone && (
-                    <div className="flex items-center gap-1.5 text-[11px]">
-                      <svg width="16" height="11" viewBox="0 0 16 11" fill="none" aria-hidden="true" className="shrink-0">
-                        <rect
-                          x="1"
-                          y="1"
-                          width="14"
-                          height="9"
-                          rx="4.5"
-                          fill="#dc2626"
-                          fillOpacity="0.08"
-                          stroke="#dc2626"
-                          strokeWidth="1.6"
-                          strokeDasharray="3.2 2"
-                        />
-                      </svg>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="flex w-[18px] shrink-0 justify-center">
+                        <svg width="16" height="11" viewBox="0 0 16 11" fill="none" aria-hidden="true">
+                          <rect
+                            x="1"
+                            y="1"
+                            width="14"
+                            height="9"
+                            rx="4.5"
+                            fill="#dc2626"
+                            fillOpacity="0.08"
+                            stroke="#dc2626"
+                            strokeWidth="1.6"
+                            strokeDasharray="3.2 2"
+                          />
+                        </svg>
+                      </span>
                       <span>
                         Radius buffer{" "}
                         <span className="tabular-nums text-[var(--muted)]">
@@ -1161,26 +1144,26 @@ export function MapView({
                       </span>
                     </div>
                   )}
+                </div>
+              )}
 
-                  {layers.isochroneRoads && (
-                    <div className="pt-0.5">
-                      <div className="mb-1 text-[10.5px] text-[var(--muted)]">Jangkauan jalan (menit)</div>
-                      <div className="grid grid-cols-3 gap-1 text-[10.5px] text-[var(--muted)]">
-                        <div className="flex items-center gap-1">
-                          <span className="inline-block h-[3px] w-3 shrink-0 rounded-full bg-[#059669]" />
-                          <span className="tabular-nums font-medium text-[var(--text)]">≤5</span>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <span className="inline-block h-[2.5px] w-3 shrink-0 rounded-full bg-[#2563eb]" />
-                          <span className="tabular-nums font-medium text-[var(--text)]">5–10</span>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <span className="inline-block h-[2px] w-3 shrink-0 rounded-full bg-[#d97706]" />
-                          <span className="tabular-nums font-medium text-[var(--text)]">10–15</span>
-                        </div>
-                      </div>
+              {layers.isochroneRoads && (
+                <div className="pt-0.5">
+                  <div className="mb-1 text-[10.5px] font-medium text-[var(--muted)]">Jangkauan jalan (menit)</div>
+                  <div className="grid grid-cols-3 gap-1 text-[10.5px] text-[var(--muted)]">
+                    <div className="flex items-center gap-1">
+                      <span className="inline-block h-[3px] w-3 shrink-0 rounded-full bg-[#059669]" />
+                      <span className="tabular-nums font-medium text-[var(--text)]">≤5</span>
                     </div>
-                  )}
+                    <div className="flex items-center gap-1">
+                      <span className="inline-block h-[2.5px] w-3 shrink-0 rounded-full bg-[#2563eb]" />
+                      <span className="tabular-nums font-medium text-[var(--text)]">5–10</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className="inline-block h-[2px] w-3 shrink-0 rounded-full bg-[#d97706]" />
+                      <span className="tabular-nums font-medium text-[var(--text)]">10–15</span>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -1190,7 +1173,7 @@ export function MapView({
                 !layers.bufferZone &&
                 !layers.isochroneRoads &&
                 simulationStations.length === 0 && (
-                  <div className="py-2.5 text-[11px] text-[var(--muted)]">Semua layer peta sedang nonaktif.</div>
+                  <div className="text-[11px] text-[var(--muted)]">Semua layer peta sedang nonaktif.</div>
                 )}
             </div>
           </div>

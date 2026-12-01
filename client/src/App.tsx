@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Database, Lock, LogOut, PanelLeft } from "lucide-react";
 import * as turf from "@turf/turf";
+import { Toaster, toast } from "sonner";
 import { api, setUnauthorizedHandler } from "./api";
 import { findKecamatanAtPoint } from "./utils/boundary";
 import { MapView } from "./components/MapView";
@@ -99,7 +100,6 @@ export function App() {
 
   const [pickTarget, setPickTarget] = useState<PickTarget>(null);
   const [pickedCoord, setPickedCoord] = useState<{ target: PickTarget; lat: number; lon: number } | null>(null);
-  const [mapError, setMapError] = useState<string | null>(null);
 
   const loadFilteredSpatialData = useCallback(async () => {
     const [kec, kej] = await Promise.all([api.getKecamatanLayer(filters), api.getKejadian(filters)]);
@@ -124,7 +124,7 @@ export function App() {
       setPosList(posRes.value);
     } else {
       const msg = posRes.reason instanceof Error ? posRes.reason.message : "Gagal memuat Pos Damkar";
-      setMapError(`Gagal memuat Pos Damkar (${msg}). Pastikan server backend telah dijalankan ulang.`);
+      toast.error(`Gagal memuat Pos Damkar (${msg}). Pastikan server backend aktif.`, { duration: 4500 });
     }
     if (bpsRes.status === "fulfilled") setBpsRows(bpsRes.value);
     if (kotaRes.status === "fulfilled") setKotaGeo(kotaRes.value);
@@ -181,6 +181,7 @@ export function App() {
     setAdminUser(null);
     setManagerOpen(false);
     setPickTarget(null);
+    toast("Keluar dari sesi admin.");
   }, []);
 
   useEffect(() => {
@@ -256,17 +257,18 @@ export function App() {
     (lat: number, lon: number) => {
       const check = findKecamatanAtPoint(lat, lon, kecamatanGeo);
       if (!check.valid) {
-        setMapError(
-          `Input tidak valid: koordinat (${lat.toFixed(5)}, ${lon.toFixed(5)}) berada di luar batas Kota Bandar Lampung.`,
+        toast.error(
+          `Koordinat (${lat.toFixed(5)}, ${lon.toFixed(5)}) berada di luar batas Kota Bandar Lampung.`,
+          { duration: 4500 },
         );
         return;
       }
 
-      setMapError(null);
       if (pickTarget) {
         setPickedCoord({ target: pickTarget, lat, lon });
         setPickTarget(null);
         setManagerOpen(true);
+        toast.success(`Koordinat di Kec. ${check.kecamatan} dipilih.`);
         return;
       }
       if (mode === "simulate") {
@@ -315,6 +317,7 @@ export function App() {
       });
       setSimulationStations((prev) => prev.filter((s) => s.id !== sim.id));
       await handleDataChanged();
+      toast.success(`Pos "${sim.nama_pos.replace("Simulasi", "Baru")}" disimpan ke database.`);
     },
     [adminUser, kecamatanGeo, handleDataChanged],
   );
@@ -510,8 +513,6 @@ export function App() {
               objekVitalGeo={objekVitalGeo}
               choroplethCfg={config.choropleth}
               highlightedKecamatan={highlightedKecamatan}
-              mapError={mapError}
-              onDismissMapError={() => setMapError(null)}
               onMapClickCoordinate={handleMapClickCoordinate}
               onSelectKecamatan={setHighlightedKecamatan}
               onRemoveSimulation={(id) => setSimulationStations((prev) => prev.filter((s) => s.id !== id))}
@@ -550,6 +551,21 @@ export function App() {
           setAdminUser(user);
           setLoginOpen(false);
           setLoginReason(null);
+          toast.success(`Masuk sebagai ${user.username}.`);
+        }}
+      />
+
+      <Toaster
+        position="top-center"
+        richColors
+        duration={3500}
+        offset={14}
+        style={{ zIndex: 3000 }}
+        toastOptions={{
+          style: {
+            fontFamily: "inherit",
+            borderRadius: "10px",
+          },
         }}
       />
     </div>

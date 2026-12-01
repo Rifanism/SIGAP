@@ -21,10 +21,6 @@ function normalizeAngle(a: number): number {
   return m < 0 ? m + TWO_PI : m;
 }
 
-/**
- * Computes exposed outer angular intervals [start, end] on circle `i`
- * not covered by any other circle `j` in screen pixel coordinates.
- */
 function computeExposedArcs(
   circles: { x: number; y: number; r: number }[],
   idx: number,
@@ -105,7 +101,6 @@ export function BufferZoneLayer({ visible, stations, bufferKm }: BufferZoneLayer
   const rendererRef = useRef<(L.Canvas & { _redraw: () => void; _ctx?: CanvasRenderingContext2D; _container?: HTMLCanvasElement }) | null>(null);
   const scratchRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Keep latest props synced cleanly
   stateRef.current.visible = visible;
   stateRef.current.stations = stations;
 
@@ -135,7 +130,6 @@ export function BufferZoneLayer({ visible, stations, bufferKm }: BufferZoneLayer
           return { x: pt.x, y: pt.y, r };
         });
 
-        // 1. Uniform soft fill via scratch canvas (prevents double-opacity overlap darkening)
         if (!scratchRef.current) {
           scratchRef.current = document.createElement("canvas");
         }
@@ -164,7 +158,6 @@ export function BufferZoneLayer({ visible, stations, bufferKm }: BufferZoneLayer
           ctx.restore();
         }
 
-        // 2. Compute exposed outer union arcs once per station
         const allArcs: { cx: number; cy: number; r: number; arcs: [number, number][] }[] = [];
         for (let i = 0; i < circles.length; i++) {
           const arcs = computeExposedArcs(circles, i);
@@ -192,7 +185,6 @@ export function BufferZoneLayer({ visible, stations, bufferKm }: BufferZoneLayer
           ctx.restore();
         };
 
-        // 3. Crisp white halo + crimson red dashed ring
         strokePass("rgba(255, 255, 255, 0.88)", 4.4);
         strokePass("rgba(220, 38, 38, 0.96)", 2.4);
       },
@@ -215,7 +207,6 @@ export function BufferZoneLayer({ visible, stations, bufferKm }: BufferZoneLayer
     };
   }, [map]);
 
-  // Smooth 60 FPS radius transitions (instant during drag, eased on preset jump)
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer) return;

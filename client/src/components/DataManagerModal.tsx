@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, MapPin, Plus, Trash2, X } from "lucide-react";
+import { MapPin, Plus, Trash2, X } from "lucide-react";
 import * as turf from "@turf/turf";
+import { toast } from "sonner";
 import { api } from "../api";
 import { findKecamatanAtPoint } from "../utils/boundary";
 import type {
@@ -50,8 +51,6 @@ export function DataManagerModal({
   onSaveSimStation,
 }: DataManagerModalProps) {
   const [tab, setTab] = useState<TabId>("kejadian");
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [pwdForm, setPwdForm] = useState({ current: "", next: "", confirm: "" });
@@ -128,13 +127,11 @@ export function DataManagerModal({
   if (!open) return null;
 
   const notify = (msg: string) => {
-    setErrorMsg(null);
-    setStatusMsg(msg);
+    toast.success(msg);
   };
 
   const fail = (err: unknown) => {
-    setStatusMsg(null);
-    setErrorMsg((err as Error).message);
+    toast.error((err as Error).message, { duration: 4500 });
   };
 
   async function handleCreateKejadian(e: React.FormEvent) {
@@ -267,8 +264,6 @@ export function DataManagerModal({
                 onClick={() => {
                   setTab(id);
                   setConfirmDeleteKey(null);
-                  setStatusMsg(null);
-                  setErrorMsg(null);
                 }}
                 className={`relative flex items-center gap-2 py-2.5 text-[13px] transition-colors ${
                   active ? "font-semibold text-[var(--text)]" : "font-medium text-[var(--muted)] hover:text-[var(--text)]"
@@ -297,33 +292,6 @@ export function DataManagerModal({
 
         {/* Main White Sheet Body */}
         <div className="mx-2 mb-2 flex-1 overflow-y-auto rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          {/* Status / Error feedback */}
-          {(statusMsg || errorMsg) && (
-            <div
-              className={`mb-4 flex items-center justify-between gap-2 rounded-[8px] border px-3 py-2 text-[12.5px] ${
-                errorMsg
-                  ? "border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "border-[#1e7b4f]/25 bg-[#ecfdf5] text-[#1e7b4f]"
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                {!errorMsg && <CheckCircle2 className="h-4 w-4 shrink-0" />}
-                <span>{errorMsg || statusMsg}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setStatusMsg(null);
-                  setErrorMsg(null);
-                }}
-                aria-label="Tutup notifikasi"
-                className="rounded p-0.5 opacity-70 hover:opacity-100"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-
           {tab === "kejadian" && (
             <div className="grid gap-5 lg:grid-cols-12">
               {/* Form Kejadian */}
@@ -859,14 +827,12 @@ export function DataManagerModal({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                setStatusMsg(null);
-                setErrorMsg(null);
                 if (pwdForm.next.length < 6) {
-                  setErrorMsg("Password baru minimal 6 karakter.");
+                  toast.error("Password baru minimal 6 karakter.", { duration: 4500 });
                   return;
                 }
                 if (pwdForm.next !== pwdForm.confirm) {
-                  setErrorMsg("Konfirmasi password baru tidak cocok.");
+                  toast.error("Konfirmasi password baru tidak cocok.", { duration: 4500 });
                   return;
                 }
                 setSubmitting(true);
