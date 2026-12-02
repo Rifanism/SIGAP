@@ -9,6 +9,7 @@ from osgeo import ogr, osr
 ogr.UseExceptions()
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SHP3_KEC_PATH = os.path.join(ROOT_DIR, "shapefile3", "Batas_Administrasi_Kecamatan_Bandar_Lampung.shp")
 GEOJSON_KEC_PATH = os.path.join(ROOT_DIR, "geojson", "Kota Bandar Lampung-KECAMATAN.geojson")
 GEOJSON_JALAN_PATH = os.path.join(ROOT_DIR, "geojson", "JALAN_LN_50K.geojson")
 SHP2_DIR = os.path.join(ROOT_DIR, "shapefiles2")
@@ -60,12 +61,35 @@ def make_transform(src_epsg: int, dst_epsg: int) -> osr.CoordinateTransformation
 TO_UTM48S = make_transform(4326, 32748)
 
 
+def _extract_polygonal(geom: ogr.Geometry) -> ogr.Geometry:
+    """Keep only Polygon/MultiPolygon components when MakeValid returns a GeometryCollection."""
+    gt = ogr.GT_Flatten(geom.GetGeometryType())
+    if gt in (ogr.wkbPolygon, ogr.wkbMultiPolygon):
+        return geom
+    if gt == ogr.wkbGeometryCollection:
+        mp = ogr.Geometry(ogr.wkbMultiPolygon)
+        for i in range(geom.GetGeometryCount()):
+            sub = geom.GetGeometryRef(i)
+            st = ogr.GT_Flatten(sub.GetGeometryType())
+            if st == ogr.wkbPolygon:
+                mp.AddGeometry(sub.Clone())
+            elif st == ogr.wkbMultiPolygon:
+                for j in range(sub.GetGeometryCount()):
+                    mp.AddGeometry(sub.GetGeometryRef(j).Clone())
+        if mp.GetGeometryCount() == 1:
+            return mp.GetGeometryRef(0).Clone()
+        if mp.GetGeometryCount() > 1:
+            return mp
+    return geom
+
+
 def ensure_valid_2d(geom: ogr.Geometry) -> ogr.Geometry:
     g = geom.Clone()
     g.FlattenTo2D()
     if not g.IsValid():
         g = g.MakeValid()
         g.FlattenTo2D()
+        g = _extract_polygonal(g)
     return g
 
 
@@ -79,7 +103,16 @@ def round_coords(obj, decimals: int = 6):
 
 def geom_to_geojson(geom: ogr.Geometry) -> dict:
     gj = json.loads(geom.ExportToJson())
-    gj["coordinates"] = round_coords(gj["coordinates"], 6)
+    if "coordinates" in gj:
+        for _ in range(3):
+            gj["coordinates"] = round_coords(gj["coordinates"], 6)
+            check = ogr.CreateGeometryFromJson(json.dumps(gj))
+            if check is None or check.IsValid():
+                break
+            fixed = ensure_valid_2d(check)
+            gj = json.loads(fixed.ExportToJson())
+            if "coordinates" not in gj:
+                break
     return gj
 
 
@@ -107,11 +140,53 @@ def write_geojson(path: str, features: list[dict], name: str) -> None:
         json.dump(collection, fp, ensure_ascii=False, separators=(",", ":"))
 
 
+def remove_tiny_holes(geom: ogr.Geometry, min_hole_area_km2: float = 0.005) -> ogr.Geometry:
+    """Strip microscopic sliver interior rings produced when unioning adjacent polygons."""
+
+    def _clean_single_poly(poly: ogr.Geometry) -> ogr.Geometry:
+        ring_count = poly.GetGeometryCount()
+        if ring_count <= 1:
+            return poly.Clone()
+        cleaned = ogr.Geometry(ogr.wkbPolygon)
+        cleaned.AddGeometry(poly.GetGeometryRef(0).Clone())
+        for idx in range(1, ring_count):
+            ring = poly.GetGeometryRef(idx)
+            hole_poly = ogr.Geometry(ogr.wkbPolygon)
+            hole_poly.AddGeometry(ring.Clone())
+            if area_km2(hole_poly) >= min_hole_area_km2:
+                cleaned.AddGeometry(ring.Clone())
+        return cleaned
+
+    gtype = ogr.GT_Flatten(geom.GetGeometryType())
+    if gtype == ogr.wkbPolygon:
+        return ensure_valid_2d(_clean_single_poly(geom))
+    if gtype == ogr.wkbMultiPolygon:
+        out = ogr.Geometry(ogr.wkbMultiPolygon)
+        for idx in range(geom.GetGeometryCount()):
+            sub = geom.GetGeometryRef(idx)
+            if ogr.GT_Flatten(sub.GetGeometryType()) == ogr.wkbPolygon:
+                out.AddGeometry(_clean_single_poly(sub))
+        return ensure_valid_2d(out)
+    return geom
+
+
 def build_kecamatan_and_city() -> ogr.Geometry:
     grouped: dict[tuple[str, str], list[ogr.Geometry]] = defaultdict(list)
     kode_map: dict[str, str] = {}
 
-    if os.path.exists(GEOJSON_KEC_PATH):
+    if os.path.exists(SHP3_KEC_PATH):
+        ds = ogr.Open(SHP3_KEC_PATH)
+        lyr = ds.GetLayer(0)
+        for feat in lyr:
+            raw_name = feat.GetField("kecamatan") or feat.GetField("NAMOBJ") or ""
+            key = canonical_kec(raw_name)
+            geom = ensure_valid_2d(feat.GetGeometryRef())
+            grouped[key].append(geom)
+            kode_kec = feat.GetField("kode_kec")
+            if kode_kec:
+                kode_map[key[0]] = str(kode_kec).strip()
+        source_label = "shapefile3/Batas_Administrasi_Kecamatan_Bandar_Lampung.shp"
+    elif os.path.exists(GEOJSON_KEC_PATH):
         with open(GEOJSON_KEC_PATH, encoding="utf-8") as fp:
             src_gj = json.load(fp)
         for feat in src_gj.get("features", []):
@@ -168,7 +243,7 @@ def build_kecamatan_and_city() -> ogr.Geometry:
 
         city_geom = merged.Clone() if city_geom is None else city_geom.Union(merged)
 
-    city_geom = ensure_valid_2d(city_geom)
+    city_geom = remove_tiny_holes(ensure_valid_2d(city_geom))
     city_clip = city_geom.Buffer(0.0005)
 
     write_geojson(
@@ -415,11 +490,10 @@ def clip_vital_objects(city_clip: ogr.Geometry) -> None:
 
 def main() -> None:
     city_clip = build_kecamatan_and_city()
-    build_kelurahan()
     clip_roads(city_clip)
     clip_settlements(city_clip)
     clip_vital_objects(city_clip)
-    print("Done preprocessing shapefiles2 into data/processed/")
+    print("Done preprocessing layers into data/processed/")
 
 
 if __name__ == "__main__":

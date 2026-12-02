@@ -26,6 +26,7 @@ data/webgis.db-wal
 # Raw GIS source datasets (preprocessed runtime files live in data/processed/)
 shapefiles/
 shapefiles2/
+shapefile3/
 geojson/
 
 # Reference screenshots & temporary AI inspection artifacts
