@@ -1,4 +1,4 @@
-# SIGAP — Sistem Informasi Geografis Jangkauan Pemadam
+# SIGAP - Sistem Informasi Geografis Jangkauan Pemadam
 
 WebGIS interaktif untuk analisis jangkauan layanan pos pemadam kebakaran (Damkarmat), pemetaan kejadian kebakaran, serta simulasi penempatan pos baru (*what-if*) di **Kota Bandar Lampung**.
 
@@ -9,15 +9,15 @@ WebGIS interaktif untuk analisis jangkauan layanan pos pemadam kebakaran (Damkar
 ## Fitur Utama
 
 - **Peta Koroplet & Batas Administrasi (20 Kecamatan)**
-  - Menampilkan 20 kecamatan Kota Bandar Lampung dengan penyederhanaan topologi tanpa celah (*shared-border topology simplification*) dan rendering HTML5 Canvas.
+  - Menampilkan 20 kecamatan Kota Bandar Lampung dengan rendering HTML5 Canvas.
   - Mode pewarnaan dinamis (jumlah kasus, kepadatan, atau status wilayah) beserta tooltip & popup statistik per kecamatan.
 - **Analisis Jangkauan Jalan (Dijkstra Isochrone) & Buffer**
   - Menghitung estimasi waktu tempuh mobil damkar melalui graf jaringan jalan (`jalan_bandar_lampung.geojson`) berdasarkan kelas fungsi jalan.
   - Menampilkan layer **Jangkauan Jalan** (segmen jalan berwarna per rentang menit), **Radius Buffer** (lingkaran jarak lurus), serta metrik **Terlayani Jalan (%)**, **Cakupan Buffer (%)**, dan **Blind Spot (%)**.
 - **Simulasi Penempatan Pos Baru (*What-If*)**
   - Pengguna publik maupun admin dapat masuk ke mode **Simulasi**, menambahkan titik pos sementara langsung di peta, atau menonaktifkan pos eksisting untuk membandingkan perubahan persentase cakupan secara *real-time*.
-- **Filter Runtun Waktu & Penyebab Kebakaran**
-  - Filter kejadian kebakaran berdasarkan **Tahun**, **Bulan**, dan **Penyebab** dengan pembaruan koroplet dan titik kejadian secara langsung.
+- **Filter Runtun Waktu Kebakaran**
+  - Filter kejadian kebakaran berdasarkan **Tahun** dan **Bulan** dengan pembaruan koroplet dan titik kejadian secara langsung.
 - **Manajemen Data & Autentikasi Admin**
   - Sistem login admin berbasis sesi cookie `HttpOnly` (`node:crypto` scrypt).
   - Admin dapat menambah, mengubah, dan menghapus data **Pos Damkar**, **Titik Kejadian Kebakaran**, serta mengunggah pembaruan GeoJSON kecamatan.
@@ -30,8 +30,8 @@ WebGIS interaktif untuk analisis jangkauan layanan pos pemadam kebakaran (Damkar
 
 ## Teknologi yang Digunakan
 
-- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS, Leaflet (`react-leaflet`), `@turf/turf`, `sonner`, `lucide-react`
-- **Backend**: Node.js (22+), Express.js, TypeScript, `node:sqlite` (`DatabaseSync`), `@turf/turf`
+- **Frontend**: React 19, Vite, Tailwind CSS, Leaflet.js, Turf.js (`@turf/turf`)
+- **Backend**: Node.js (22+), Express.js
 - **Preprocessing Spasial**: Python 3 + GDAL/OGR (`scripts/prepare_layers.py`)
 
 ---
@@ -64,7 +64,7 @@ webgis/
 ## Menjalankan Secara Lokal
 
 ### Prasyarat
-- **Node.js v22+** (dibutuhkan untuk modul bawaan `node:sqlite`)
+- **Node.js v22+**
 - **npm**
 - *(Opsional)* **Python 3 + GDAL (`osgeo`)** jika ingin menjalankan ulang skrip preprocessing shapefile.
 
@@ -74,22 +74,21 @@ npm --prefix server install
 npm --prefix client install
 ```
 
-### 2. Menjalankan Mode Pengembangan (*Development*)
+### 2. Menjalankan Mode Dev
 Jalankan backend dan frontend di dua terminal terpisah:
 ```bash
-# Terminal 1 — Backend API (port 4000)
+# Terminal 1
 npm run dev:server
 
-# Terminal 2 — Frontend Vite (port 5173)
+# Terminal 2
 npm run dev:client
 ```
 
-### 3. Build & Menjalankan Mode Produksi
+### 3. Build & Menjalankan Mode Prod
 ```bash
 npm run build
 npm start
 ```
-Aplikasi akan berjalan di `http://localhost:4000` (backend melayani API sekaligus bundle statis `client/dist`).
 
 ### 4. Pengujian API & Integrasi Spasial
 ```bash
