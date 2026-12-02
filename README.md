@@ -1,6 +1,6 @@
 # SIGAP - Sistem Informasi Geografis Jangkauan Pemadam
 
-WebGIS interaktif untuk analisis jangkauan layanan pos pemadam kebakaran (Damkarmat), pemetaan kejadian kebakaran, serta simulasi penempatan pos baru (*what-if*) di **Kota Bandar Lampung**.
+WebGIS interaktif untuk analisis jangkauan layanan pos pemadam kebakaran, pemetaan kejadian kebakaran, serta simulasi penempatan pos baru di **Kota Bandar Lampung**.
 
 ![Preview Peta SIGAP](docs/preview-map.png)
 
