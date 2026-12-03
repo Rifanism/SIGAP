@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
   "installCommand": "npm --prefix server install --include=dev && npm --prefix client install --include=dev",
   "buildCommand": "npm run build",
   "outputDirectory": "client/dist",
