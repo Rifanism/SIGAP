@@ -7,16 +7,19 @@ import { hashPassword } from "../services/authService.js";
 import { normalizeKecamatan } from "../utils/kecamatanNormalizer.js";
 import type { SystemConfig } from "../types.js";
 
-try {
-  process.loadEnvFile?.();
-} catch {
-  // .env file is optional (e.g. environment variables provided directly by Vercel)
-}
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = fs.existsSync(path.join(process.cwd(), "data/processed"))
   ? process.cwd()
   : path.resolve(__dirname, "../../..");
+
+try {
+  const envPath = path.join(ROOT_DIR, ".env");
+  if (fs.existsSync(envPath)) {
+    process.loadEnvFile?.(envPath);
+  }
+} catch {
+  // .env file is optional (e.g. environment variables provided directly by Vercel)
+}
 export const DATA_DIR = path.join(ROOT_DIR, "data");
 export const PROCESSED_DIR = path.join(DATA_DIR, "processed");
 export const SEED_DIR = path.join(DATA_DIR, "seed");
