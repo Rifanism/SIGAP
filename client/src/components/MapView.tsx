@@ -59,6 +59,7 @@ interface MapViewProps {
   onSelectKecamatan: (name: string | null) => void;
   onRemoveSimulation: (id: string) => void;
   onSaveSimulationPermanent: (sim: SimulationStation) => void;
+  loadingLayers?: boolean;
 }
 
 const BANDAR_LAMPUNG_FALLBACK_BOUNDS = L.latLngBounds([-5.565, 105.12], [-5.28, 105.41]);
@@ -305,6 +306,7 @@ export function MapView({
   onSelectKecamatan,
   onRemoveSimulation,
   onSaveSimulationPermanent,
+  loadingLayers = false,
 }: MapViewProps) {
   const [resetSignal, setResetSignal] = useState(0);
   const [legendCollapsed, setLegendCollapsed] = useState(false);
@@ -568,6 +570,13 @@ export function MapView({
           setResetSignal((s) => s + 1);
         }}
       />
+
+      {loadingLayers && (
+        <div className="pointer-events-none absolute left-1/2 top-3 z-[950] flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 px-3 py-1.5 text-xs font-medium text-[var(--text)] shadow-sm backdrop-blur">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent)]" />
+          <span>Memuat layer...</span>
+        </div>
+      )}
 
       <MapContainer
         center={[-5.415, 105.262]}

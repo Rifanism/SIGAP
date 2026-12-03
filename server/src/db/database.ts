@@ -76,6 +76,25 @@ export async function ensureDbReady(): Promise<Pool> {
   const pool = getPool();
   if (!initPromise) {
     initPromise = (async () => {
+      const regRes = await pool.query<{ ready: boolean }>(
+        `SELECT (
+          to_regclass('public.kecamatan') IS NOT NULL
+          AND to_regclass('public.pos_damkar') IS NOT NULL
+          AND to_regclass('public.kejadian_kebakaran') IS NOT NULL
+          AND to_regclass('public.rekap_bps_bulanan') IS NOT NULL
+          AND to_regclass('public.konfigurasi_sistem') IS NOT NULL
+          AND to_regclass('public.admin_users') IS NOT NULL
+          AND to_regclass('public.admin_sessions') IS NOT NULL
+        ) AS ready`,
+      );
+      if (regRes.rows[0]?.ready) {
+        const seedRes = await pool.query<{ seeded: boolean }>(
+          "SELECT (EXISTS (SELECT 1 FROM kecamatan) AND EXISTS (SELECT 1 FROM admin_users)) AS seeded",
+        );
+        if (seedRes.rows[0]?.seeded) {
+          return;
+        }
+      }
       await initSchema(pool);
       await seedIfEmpty(pool);
     })().catch((err) => {
@@ -188,20 +207,20 @@ async function seedIfEmpty(pool: Pool): Promise<void> {
       const kecPath = path.join(PROCESSED_DIR, "kecamatan_bandar_lampung.geojson");
       if (fs.existsSync(kecPath)) {
         const geojson = JSON.parse(fs.readFileSync(kecPath, "utf-8"));
-        for (const f of geojson.features) {
-          const p = f.properties;
+        const feats = geojson.features as { properties: Record<string, unknown>; geometry: unknown }[];
+        if (feats.length > 0) {
           await client.query(
             `INSERT INTO kecamatan (kode_kec, namobj, nama_kecamatan, luas_km2, centroid_lat, centroid_lon, geometry_json)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::double precision[], $5::double precision[], $6::double precision[], $7::text[])
              ON CONFLICT (namobj) DO NOTHING`,
             [
-              String(p.kode_kec || ""),
-              p.namobj,
-              p.nama_kecamatan,
-              Number(p.luas_km2),
-              Number(p.centroid_lat),
-              Number(p.centroid_lon),
-              JSON.stringify(f.geometry),
+              feats.map((f) => String(f.properties.kode_kec || "")),
+              feats.map((f) => String(f.properties.namobj)),
+              feats.map((f) => String(f.properties.nama_kecamatan)),
+              feats.map((f) => Number(f.properties.luas_km2)),
+              feats.map((f) => Number(f.properties.centroid_lat)),
+              feats.map((f) => Number(f.properties.centroid_lon)),
+              feats.map((f) => JSON.stringify(f.geometry)),
             ],
           );
         }
@@ -216,22 +235,21 @@ async function seedIfEmpty(pool: Pool): Promise<void> {
           columns: true,
           skip_empty_lines: true,
         }) as Record<string, string>[];
-        for (const r of rows) {
-          const norm = normalizeKecamatan(r.kecamatan);
+        if (rows.length > 0) {
           await client.query(
             `INSERT INTO pos_damkar (nama_pos, kecamatan, alamat, lat, lon, jumlah_armada, kapasitas_air_liter, telepon, status_aktif, catatan)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+             SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::double precision[], $5::double precision[], $6::int[], $7::int[], $8::text[], $9::int[], $10::text[])`,
             [
-              r.nama_pos,
-              norm ? norm.displayName : r.kecamatan,
-              r.alamat || "",
-              Number(r.lat),
-              Number(r.lon),
-              Number(r.jumlah_armada || 1),
-              Number(r.kapasitas_air_liter || 5000),
-              r.telepon || "",
-              Number(r.status_aktif ?? 1),
-              r.catatan || "",
+              rows.map((r) => r.nama_pos),
+              rows.map((r) => normalizeKecamatan(r.kecamatan)?.displayName ?? r.kecamatan),
+              rows.map((r) => r.alamat || ""),
+              rows.map((r) => Number(r.lat)),
+              rows.map((r) => Number(r.lon)),
+              rows.map((r) => Number(r.jumlah_armada || 1)),
+              rows.map((r) => Number(r.kapasitas_air_liter || 5000)),
+              rows.map((r) => r.telepon || ""),
+              rows.map((r) => Number(r.status_aktif ?? 1)),
+              rows.map((r) => r.catatan || ""),
             ],
           );
         }
@@ -246,22 +264,22 @@ async function seedIfEmpty(pool: Pool): Promise<void> {
           columns: true,
           skip_empty_lines: true,
         }) as Record<string, string>[];
-        for (const r of rows) {
+        if (rows.length > 0) {
           await client.query(
             `INSERT INTO rekap_bps_bulanan (tahun, bulan, nama_bulan, kompor, lampu, listrik, rokok, lain_lain, jumlah_total, sumber)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             SELECT * FROM UNNEST($1::int[], $2::int[], $3::text[], $4::int[], $5::int[], $6::int[], $7::int[], $8::int[], $9::int[], $10::text[])
              ON CONFLICT (tahun, bulan) DO NOTHING`,
             [
-              Number(r.tahun),
-              Number(r.bulan),
-              r.nama_bulan,
-              Number(r.kompor || 0),
-              Number(r.lampu || 0),
-              Number(r.listrik || 0),
-              Number(r.rokok || 0),
-              Number(r.lain_lain || 0),
-              Number(r.jumlah_total || 0),
-              r.sumber || "BPS Kota Bandar Lampung",
+              rows.map((r) => Number(r.tahun)),
+              rows.map((r) => Number(r.bulan)),
+              rows.map((r) => r.nama_bulan),
+              rows.map((r) => Number(r.kompor || 0)),
+              rows.map((r) => Number(r.lampu || 0)),
+              rows.map((r) => Number(r.listrik || 0)),
+              rows.map((r) => Number(r.rokok || 0)),
+              rows.map((r) => Number(r.lain_lain || 0)),
+              rows.map((r) => Number(r.jumlah_total || 0)),
+              rows.map((r) => r.sumber || "BPS Kota Bandar Lampung"),
             ],
           );
         }
@@ -276,33 +294,36 @@ async function seedIfEmpty(pool: Pool): Promise<void> {
           columns: true,
           skip_empty_lines: true,
         }) as Record<string, string>[];
-        for (const r of rows) {
-          const norm = normalizeKecamatan(r.kecamatan);
-          const dt = r.tanggal;
-          const [yr, mo] = dt.split("-").map(Number);
+        if (rows.length > 0) {
+          const years = rows.map((r) => Number(r.tanggal.split("-")[0]));
+          const months = rows.map((r) => Number(r.tanggal.split("-")[1]));
           await client.query(
             `INSERT INTO kejadian_kebakaran (
               tanggal, tahun, bulan, kecamatan, kelurahan, alamat, lat, lon,
               penyebab, objek_terdampak, korban_jiwa, kerugian_juta,
               sumber_tipe, sumber_judul, sumber_url, petugas_input
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+            )
+            SELECT * FROM UNNEST(
+              $1::text[], $2::int[], $3::int[], $4::text[], $5::text[], $6::text[], $7::double precision[], $8::double precision[],
+              $9::text[], $10::text[], $11::int[], $12::double precision[], $13::text[], $14::text[], $15::text[], $16::text[]
+            )`,
             [
-              dt,
-              yr,
-              mo,
-              norm ? norm.displayName : r.kecamatan,
-              r.kelurahan || "",
-              r.alamat || "",
-              Number(r.lat),
-              Number(r.lon),
-              r.penyebab || "Lain-Lain",
-              r.objek_terdampak || "Lainnya",
-              Number(r.korban_jiwa || 0),
-              Number(r.kerugian_juta || 0),
-              r.sumber_tipe || "BERITA",
-              r.sumber_judul || "",
-              r.sumber_url || "",
-              r.petugas_input || "Seed Awal",
+              rows.map((r) => r.tanggal),
+              years,
+              months,
+              rows.map((r) => normalizeKecamatan(r.kecamatan)?.displayName ?? r.kecamatan),
+              rows.map((r) => r.kelurahan || ""),
+              rows.map((r) => r.alamat || ""),
+              rows.map((r) => Number(r.lat)),
+              rows.map((r) => Number(r.lon)),
+              rows.map((r) => r.penyebab || "Lain-Lain"),
+              rows.map((r) => r.objek_terdampak || "Lainnya"),
+              rows.map((r) => Number(r.korban_jiwa || 0)),
+              rows.map((r) => Number(r.kerugian_juta || 0)),
+              rows.map((r) => r.sumber_tipe || "BERITA"),
+              rows.map((r) => r.sumber_judul || ""),
+              rows.map((r) => r.sumber_url || ""),
+              rows.map((r) => r.petugas_input || "Seed Awal"),
             ],
           );
         }

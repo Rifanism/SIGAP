@@ -22,6 +22,7 @@ Thumbs.db
 data/webgis.db
 data/webgis.db-shm
 data/webgis.db-wal
+data/processed/network_prebaked.json
 
 # Raw GIS source datasets (preprocessed runtime files live in data/processed/)
 shapefiles/

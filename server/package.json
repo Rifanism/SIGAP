@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc",
+    "build": "tsc && node dist/scripts/prebakeNetwork.js",
     "start": "node dist/index.js",
+    "sync:kejadian": "tsx src/scripts/syncKejadianSeed.ts",
     "test:api": "tsx src/test_api.ts"
   },
   "dependencies": {

@@ -4,6 +4,7 @@ import * as turf from "@turf/turf";
 import { Toaster, toast } from "sonner";
 import { api, setUnauthorizedHandler } from "./api";
 import { findKecamatanAtPoint } from "./utils/boundary";
+import { clearSnapshotCache, loadSnapshotCache, saveSnapshotCache } from "./utils/snapshotCache";
 import { MapView } from "./components/MapView";
 import { ControlSidebar } from "./components/ControlSidebar";
 import { DataManagerModal } from "./components/DataManagerModal";
@@ -101,12 +102,21 @@ export function App() {
   const [pickTarget, setPickTarget] = useState<PickTarget>(null);
   const [pickedCoord, setPickedCoord] = useState<{ target: PickTarget; lat: number; lon: number } | null>(null);
 
+  const isDefaultFilters =
+    filters.tahun === "all" &&
+    filters.bulan === "all" &&
+    filters.penyebab === "all" &&
+    filters.sumber === "all";
+
   const loadFilteredSpatialData = useCallback(async () => {
     const [kec, kej] = await Promise.all([api.getKecamatanLayer(filters), api.getKejadian(filters)]);
     setKecamatanGeo(kec);
     setKecamatanVersion((v) => v + 1);
     setKejadianList(kej);
-  }, [filters]);
+    if (isDefaultFilters) {
+      void saveSnapshotCache({ kecamatanGeo: kec, kejadianList: kej });
+    }
+  }, [filters, isDefaultFilters]);
 
   const loadMasterData = useCallback(async () => {
     const [cfgRes, posRes, bpsRes, kotaRes] = await Promise.allSettled([
@@ -115,37 +125,102 @@ export function App() {
       api.getBpsRekap(),
       api.getKotaLayer(),
     ]);
+    const cachePatch: Parameters<typeof saveSnapshotCache>[0] = {};
     if (cfgRes.status === "fulfilled") {
       setConfig(cfgRes.value);
       setBufferKm(cfgRes.value.coverage.activeBufferKm);
       setTargetMin(cfgRes.value.coverage.activeTargetMin);
+      cachePatch.config = cfgRes.value;
     }
     if (posRes.status === "fulfilled") {
       setPosList(posRes.value);
+      cachePatch.posList = posRes.value;
     } else {
       const msg = posRes.reason instanceof Error ? posRes.reason.message : "Gagal memuat Pos Damkar";
       toast.error(`Gagal memuat Pos Damkar (${msg}). Pastikan server backend aktif.`, { duration: 4500 });
     }
-    if (bpsRes.status === "fulfilled") setBpsRows(bpsRes.value);
-    if (kotaRes.status === "fulfilled") setKotaGeo(kotaRes.value);
+    if (bpsRes.status === "fulfilled") {
+      setBpsRows(bpsRes.value);
+      cachePatch.bpsRows = bpsRes.value;
+    }
+    if (kotaRes.status === "fulfilled") {
+      setKotaGeo(kotaRes.value);
+      cachePatch.kotaGeo = kotaRes.value;
+    }
+    if (Object.keys(cachePatch).length > 0) {
+      void saveSnapshotCache(cachePatch);
+    }
   }, []);
 
   const bufferKmRef = useRef(bufferKm);
   bufferKmRef.current = bufferKm;
+  const speedsKmhRef = useRef(config.coverage.speedsKmh);
+  speedsKmhRef.current = config.coverage.speedsKmh;
+  const speedsKey = JSON.stringify(config.coverage.speedsKmh);
   const hasLoadedCoverageRef = useRef(false);
+  const lastFetchedCovKeyRef = useRef<string>("");
 
-  const refreshCoverage = useCallback(async () => {
-    const res = await api.analyzeCoverage({
-      bufferKm: bufferKmRef.current,
-      targetMin,
-      speedsKmh: config.coverage.speedsKmh,
-      disabledIds: disabledPosIds,
-      simulationStations,
+  const refreshCoverage = useCallback(
+    async (force = false) => {
+      const reqKey = JSON.stringify({
+        t: targetMin,
+        sp: speedsKey,
+        d: disabledPosIds,
+        s: simulationStations,
+      });
+      if (!force && lastFetchedCovKeyRef.current === reqKey && hasLoadedCoverageRef.current) {
+        return;
+      }
+      lastFetchedCovKeyRef.current = reqKey;
+
+      const res = await api.analyzeCoverage({
+        bufferKm: bufferKmRef.current,
+        targetMin,
+        speedsKmh: speedsKmhRef.current,
+        disabledIds: disabledPosIds,
+        simulationStations,
+      });
+      hasLoadedCoverageRef.current = true;
+      setCoverage(res);
+      setCoverageVersion((v) => v + 1);
+      if (disabledPosIds.length === 0 && simulationStations.length === 0) {
+        void saveSnapshotCache({ coverage: res });
+      }
+    },
+    [targetMin, speedsKey, disabledPosIds, simulationStations],
+  );
+
+  // Instant browser hydration on page refresh / revisit (stale-while-revalidate)
+  useEffect(() => {
+    let active = true;
+    loadSnapshotCache().then((snap) => {
+      if (!active || !snap) return;
+      if (snap.config) {
+        setConfig(snap.config);
+        setBufferKm(snap.config.coverage.activeBufferKm);
+        setTargetMin(snap.config.coverage.activeTargetMin);
+      }
+      if (snap.posList) setPosList((prev) => (prev.length === 0 ? snap.posList! : prev));
+      if (snap.bpsRows) setBpsRows((prev) => (prev.length === 0 ? snap.bpsRows! : prev));
+      if (snap.kotaGeo) setKotaGeo((prev) => prev ?? snap.kotaGeo!);
+      if (snap.kecamatanGeo) {
+        setKecamatanGeo((prev) => prev ?? snap.kecamatanGeo!);
+        setKecamatanVersion((v) => (v === 0 ? 1 : v));
+      }
+      if (snap.kejadianList) setKejadianList((prev) => (prev.length === 0 ? snap.kejadianList! : prev));
+      if (snap.coverage) {
+        setCoverage((prev) => {
+          if (prev) return prev;
+          hasLoadedCoverageRef.current = true;
+          return snap.coverage!;
+        });
+        setCoverageVersion((v) => (v === 0 ? 1 : v));
+      }
     });
-    hasLoadedCoverageRef.current = true;
-    setCoverage(res);
-    setCoverageVersion((v) => v + 1);
-  }, [targetMin, config.coverage.speedsKmh, disabledPosIds, simulationStations]);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     loadMasterData();
@@ -189,9 +264,13 @@ export function App() {
   }, [loadFilteredSpatialData]);
 
   useEffect(() => {
+    if (!lastFetchedCovKeyRef.current) {
+      void refreshCoverage();
+      return;
+    }
     const timer = setTimeout(() => {
-      refreshCoverage();
-    }, 100);
+      void refreshCoverage();
+    }, 80);
     return () => clearTimeout(timer);
   }, [refreshCoverage]);
 
@@ -249,8 +328,9 @@ export function App() {
   }, [bpsRows, kejadianList]);
 
   const handleDataChanged = useCallback(async () => {
+    await clearSnapshotCache();
     await Promise.all([loadMasterData(), loadFilteredSpatialData()]);
-    await refreshCoverage();
+    await refreshCoverage(true);
   }, [loadMasterData, loadFilteredSpatialData, refreshCoverage]);
 
   const handleMapClickCoordinate = useCallback(
@@ -517,6 +597,7 @@ export function App() {
               onSelectKecamatan={setHighlightedKecamatan}
               onRemoveSimulation={(id) => setSimulationStations((prev) => prev.filter((s) => s.id !== id))}
               onSaveSimulationPermanent={handleSaveSimulationPermanent}
+              loadingLayers={!kecamatanGeo || !coverage}
             />
           </div>
         </div>

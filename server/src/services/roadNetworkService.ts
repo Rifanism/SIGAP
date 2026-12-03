@@ -15,7 +15,6 @@ interface GraphEdge {
   to: number;
   distanceKm: number;
   remark: string;
-  coords: [number, number][];
 }
 
 interface EdgeRecord {
@@ -25,6 +24,25 @@ interface EdgeRecord {
   remark: string;
   coords: [number, number][];
   isBridge?: boolean;
+}
+
+interface PrebakedNetworkFile {
+  version: number;
+  kecSig: string;
+  remarks: string[];
+  nodes: [number, number][];
+  edges: [number, number, number, number, number, number, number, number, number][];
+  grid: {
+    minLon: number;
+    minLat: number;
+    stepDeg: number;
+    cols: number;
+    rows: number;
+    cellKecIdxBase64: string;
+    cellIsSettleBase64: string;
+    kecTotalCells: number[];
+    totalSettleCells: number;
+  };
 }
 
 interface SpatialGridMeta {
@@ -49,19 +67,39 @@ interface CachedKecamatanMeta {
 interface CachedGeometryData {
   nodes: GraphNode[];
   edges: EdgeRecord[];
-  settlements: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon, { luas_km2: number }>[];
-  roadCollection: GeoJSON.FeatureCollection;
-  vitalCollection: GeoJSON.FeatureCollection;
   kecMeta: CachedKecamatanMeta[];
   grid: SpatialGridMeta;
 }
 
 let cachedData: CachedGeometryData | null = null;
 let loadingDataPromise: Promise<CachedGeometryData> | null = null;
+let bypassPrebakeFile = false;
 
 export function invalidateCoverageCache(): void {
   cachedData = null;
   loadingDataPromise = null;
+  bypassPrebakeFile = true;
+  roadIsochroneCache.clear();
+  bufferMetricsCache.clear();
+}
+
+const PREBAKED_FILE = "network_prebaked.json";
+const PREBAKE_VERSION = 1;
+
+function computeKecSignature(kecRows: KecamatanRecord[]): string {
+  return kecRows
+    .map((k) => `${k.namobj}:${Number(k.luas_km2).toFixed(4)}`)
+    .sort()
+    .join("|");
+}
+
+function buildKecMeta(kecRows: KecamatanRecord[]): CachedKecamatanMeta[] {
+  return kecRows.map((k) => {
+    const f = turf.feature(JSON.parse(k.geometry_json) as GeoJSON.Polygon | GeoJSON.MultiPolygon);
+    const bbox = turf.bbox(f) as [number, number, number, number];
+    const areaKm2 = k.luas_km2 > 0 ? k.luas_km2 : turf.area(f) / 1_000_000;
+    return { row: k, feat: f, bbox, areaKm2 };
+  });
 }
 
 function quantKey(lon: number, lat: number): string {
@@ -78,18 +116,9 @@ function haversineKm(lon1: number, lat1: number, lon2: number, lat2: number): nu
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-async function loadStaticGeometries(): Promise<CachedGeometryData> {
-  if (cachedData) return cachedData;
-  if (loadingDataPromise) return loadingDataPromise;
-
-  loadingDataPromise = (async () => {
-    const pool = getPool();
-    const kecRes = await pool.query<KecamatanRecord>("SELECT * FROM kecamatan ORDER BY nama_kecamatan");
-    const kecRows = kecRes.rows;
-
-    const roadPath = path.join(PROCESSED_DIR, "jalan_bandar_lampung.geojson");
+function buildGraphAndGridFromRaw(kecRows: KecamatanRecord[]): CachedGeometryData {
+  const roadPath = path.join(PROCESSED_DIR, "jalan_bandar_lampung.geojson");
   const settlePath = path.join(PROCESSED_DIR, "pemukiman_bandar_lampung.geojson");
-  const vitalPath = path.join(PROCESSED_DIR, "objek_vital_bandar_lampung.geojson");
 
   const roadCollection: GeoJSON.FeatureCollection = fs.existsSync(roadPath)
     ? JSON.parse(fs.readFileSync(roadPath, "utf-8"))
@@ -97,10 +126,6 @@ async function loadStaticGeometries(): Promise<CachedGeometryData> {
 
   const settleRaw: GeoJSON.FeatureCollection = fs.existsSync(settlePath)
     ? JSON.parse(fs.readFileSync(settlePath, "utf-8"))
-    : { type: "FeatureCollection", features: [] };
-
-  const vitalCollection: GeoJSON.FeatureCollection = fs.existsSync(vitalPath)
-    ? JSON.parse(fs.readFileSync(vitalPath, "utf-8"))
     : { type: "FeatureCollection", features: [] };
 
   const nodes: GraphNode[] = [];
@@ -131,8 +156,8 @@ async function loadStaticGeometries(): Promise<CachedGeometryData> {
         [lon2, lat2],
       ];
       edges.push({ u, v, distanceKm: distKm, remark, coords: segCoords });
-      nodes[u].edges.push({ to: v, distanceKm: distKm, remark, coords: segCoords });
-      nodes[v].edges.push({ to: u, distanceKm: distKm, remark, coords: [segCoords[1], segCoords[0]] });
+      nodes[u].edges.push({ to: v, distanceKm: distKm, remark });
+      nodes[v].edges.push({ to: u, distanceKm: distKm, remark });
     }
   };
 
@@ -185,8 +210,8 @@ async function loadStaticGeometries(): Promise<CachedGeometryData> {
                 [m.lon, m.lat],
               ];
               edges.push({ u: n.id, v: cid, distanceKm: d, remark: "Jalan Lokal", coords: seg, isBridge: true });
-              n.edges.push({ to: cid, distanceKm: d, remark: "Jalan Lokal", coords: seg });
-              m.edges.push({ to: n.id, distanceKm: d, remark: "Jalan Lokal", coords: [seg[1], seg[0]] });
+              n.edges.push({ to: cid, distanceKm: d, remark: "Jalan Lokal" });
+              m.edges.push({ to: n.id, distanceKm: d, remark: "Jalan Lokal" });
             }
           }
         }
@@ -194,26 +219,14 @@ async function loadStaticGeometries(): Promise<CachedGeometryData> {
     }
   }
 
-  const settlements: CachedGeometryData["settlements"] = [];
   const settleWithBbox: { feat: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>; bbox: number[] }[] = [];
   for (const feat of settleRaw.features) {
     if (!feat.geometry || (feat.geometry.type !== "Polygon" && feat.geometry.type !== "MultiPolygon")) continue;
     const poly = feat as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>;
-    settlements.push({
-      type: "Feature",
-      properties: { luas_km2: Number(feat.properties?.luas_km2 || 0) },
-      geometry: poly.geometry,
-    });
     settleWithBbox.push({ feat: poly, bbox: turf.bbox(poly) });
   }
 
-  // Build spatial grid (~165 m per cell) over Bandar Lampung once for fast, OOM-free coverage metrics
-  const kecMeta: CachedKecamatanMeta[] = kecRows.map((k) => {
-    const f = turf.feature(JSON.parse(k.geometry_json) as GeoJSON.Polygon | GeoJSON.MultiPolygon);
-    const bbox = turf.bbox(f) as [number, number, number, number];
-    const areaKm2 = k.luas_km2 > 0 ? k.luas_km2 : turf.area(f) / 1_000_000;
-    return { row: k, feat: f, bbox, areaKm2 };
-  });
+  const kecMeta = buildKecMeta(kecRows);
 
   const minLon = 105.14;
   const maxLon = 105.36;
@@ -261,16 +274,160 @@ async function loadStaticGeometries(): Promise<CachedGeometryData> {
     }
   }
 
-  cachedData = {
+  return {
     nodes,
     edges,
-    settlements,
-    roadCollection,
-    vitalCollection,
     kecMeta,
     grid: { minLon, minLat, stepDeg, cols, rows, cellKecIdx, cellIsSettle, kecTotalCells, totalSettleCells },
   };
-  return cachedData;
+}
+
+function tryLoadPrebakedData(kecRows: KecamatanRecord[]): CachedGeometryData | null {
+  if (bypassPrebakeFile) return null;
+  const prebakedPath = path.join(PROCESSED_DIR, PREBAKED_FILE);
+  if (!fs.existsSync(prebakedPath)) return null;
+
+  try {
+    const raw = JSON.parse(fs.readFileSync(prebakedPath, "utf-8")) as PrebakedNetworkFile;
+    if (raw.version !== PREBAKE_VERSION || raw.kecSig !== computeKecSignature(kecRows)) {
+      return null;
+    }
+
+    const nodes: GraphNode[] = raw.nodes.map(([lon, lat], id) => ({ id, lon, lat, edges: [] }));
+    const edges: EdgeRecord[] = new Array(raw.edges.length);
+
+    for (let i = 0; i < raw.edges.length; i++) {
+      const [u, v, distanceKm, remarkIdx, lon1, lat1, lon2, lat2, bridgeFlag] = raw.edges[i];
+      const remark = raw.remarks[remarkIdx] ?? "Jalan Lain";
+      const isBridge = bridgeFlag === 1;
+      edges[i] = {
+        u,
+        v,
+        distanceKm,
+        remark,
+        coords: [
+          [lon1, lat1],
+          [lon2, lat2],
+        ],
+        ...(isBridge ? { isBridge: true } : {}),
+      };
+      nodes[u].edges.push({ to: v, distanceKm, remark });
+      nodes[v].edges.push({ to: u, distanceKm, remark });
+    }
+
+    const kecBuf = Buffer.from(raw.grid.cellKecIdxBase64, "base64");
+    const cellKecIdx = new Int16Array(kecBuf.buffer, kecBuf.byteOffset, kecBuf.byteLength / 2);
+    const settleBuf = Buffer.from(raw.grid.cellIsSettleBase64, "base64");
+    const cellIsSettle = new Uint8Array(settleBuf.buffer, settleBuf.byteOffset, settleBuf.byteLength);
+
+    return {
+      nodes,
+      edges,
+      kecMeta: buildKecMeta(kecRows),
+      grid: {
+        minLon: raw.grid.minLon,
+        minLat: raw.grid.minLat,
+        stepDeg: raw.grid.stepDeg,
+        cols: raw.grid.cols,
+        rows: raw.grid.rows,
+        cellKecIdx,
+        cellIsSettle,
+        kecTotalCells: Int32Array.from(raw.grid.kecTotalCells),
+        totalSettleCells: raw.grid.totalSettleCells,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writePrebakedNetworkFromGeoJSON(): { nodes: number; edges: number; outputPath: string } {
+  const kecPath = path.join(PROCESSED_DIR, "kecamatan_bandar_lampung.geojson");
+  const geojson = JSON.parse(fs.readFileSync(kecPath, "utf-8"));
+  const kecRows: KecamatanRecord[] = (geojson.features as { properties: Record<string, unknown>; geometry: unknown }[])
+    .map((f, idx) => ({
+      id: Number(f.properties.id || idx + 1),
+      kode_kec: String(f.properties.kode_kec || ""),
+      namobj: String(f.properties.namobj),
+      nama_kecamatan: String(f.properties.nama_kecamatan),
+      luas_km2: Number(f.properties.luas_km2),
+      centroid_lat: Number(f.properties.centroid_lat),
+      centroid_lon: Number(f.properties.centroid_lon),
+      geometry_json: JSON.stringify(f.geometry),
+    }))
+    .sort((a, b) => a.nama_kecamatan.localeCompare(b.nama_kecamatan));
+
+  const built = buildGraphAndGridFromRaw(kecRows);
+  const remarks: string[] = [];
+  const remarkIndexMap = new Map<string, number>();
+  const getRemarkIdx = (r: string): number => {
+    const existing = remarkIndexMap.get(r);
+    if (existing !== undefined) return existing;
+    const idx = remarks.length;
+    remarks.push(r);
+    remarkIndexMap.set(r, idx);
+    return idx;
+  };
+
+  const payload: PrebakedNetworkFile = {
+    version: PREBAKE_VERSION,
+    kecSig: computeKecSignature(kecRows),
+    remarks,
+    nodes: built.nodes.map((n) => [n.lon, n.lat]),
+    edges: built.edges.map((e) => [
+      e.u,
+      e.v,
+      Math.round(e.distanceKm * 1e6) / 1e6,
+      getRemarkIdx(e.remark),
+      e.coords[0][0],
+      e.coords[0][1],
+      e.coords[1][0],
+      e.coords[1][1],
+      e.isBridge ? 1 : 0,
+    ]),
+    grid: {
+      minLon: built.grid.minLon,
+      minLat: built.grid.minLat,
+      stepDeg: built.grid.stepDeg,
+      cols: built.grid.cols,
+      rows: built.grid.rows,
+      cellKecIdxBase64: Buffer.from(
+        built.grid.cellKecIdx.buffer,
+        built.grid.cellKecIdx.byteOffset,
+        built.grid.cellKecIdx.byteLength,
+      ).toString("base64"),
+      cellIsSettleBase64: Buffer.from(
+        built.grid.cellIsSettle.buffer,
+        built.grid.cellIsSettle.byteOffset,
+        built.grid.cellIsSettle.byteLength,
+      ).toString("base64"),
+      kecTotalCells: Array.from(built.grid.kecTotalCells),
+      totalSettleCells: built.grid.totalSettleCells,
+    },
+  };
+
+  const outputPath = path.join(PROCESSED_DIR, PREBAKED_FILE);
+  fs.writeFileSync(outputPath, JSON.stringify(payload), "utf-8");
+  return { nodes: built.nodes.length, edges: built.edges.length, outputPath };
+}
+
+async function loadStaticGeometries(): Promise<CachedGeometryData> {
+  if (cachedData) return cachedData;
+  if (loadingDataPromise) return loadingDataPromise;
+
+  loadingDataPromise = (async () => {
+    const pool = getPool();
+    const kecRes = await pool.query<KecamatanRecord>("SELECT * FROM kecamatan ORDER BY nama_kecamatan");
+    const kecRows = kecRes.rows;
+
+    const prebaked = tryLoadPrebakedData(kecRows);
+    if (prebaked) {
+      cachedData = prebaked;
+      return cachedData;
+    }
+
+    cachedData = buildGraphAndGridFromRaw(kecRows);
+    return cachedData;
   })().catch((err) => {
     loadingDataPromise = null;
     throw err;
@@ -344,17 +501,14 @@ function unionFeatures(
 }
 
 export async function getStaticContextLayer(name: "jalan" | "pemukiman" | "objek-vital"): Promise<GeoJSON.FeatureCollection> {
-  const data = await loadStaticGeometries();
-  if (name === "jalan") return data.roadCollection;
-  if (name === "objek-vital") return data.vitalCollection;
-  return {
-    type: "FeatureCollection",
-    features: data.settlements.map((s, idx) => ({
-      type: "Feature",
-      properties: { id: idx + 1, luas_km2: s.properties.luas_km2 },
-      geometry: s.geometry,
-    })),
-  };
+  const fileMap = {
+    jalan: "jalan_bandar_lampung.geojson",
+    pemukiman: "pemukiman_bandar_lampung.geojson",
+    "objek-vital": "objek_vital_bandar_lampung.geojson",
+  } as const;
+  const filePath = path.join(PROCESSED_DIR, fileMap[name]);
+  if (!fs.existsSync(filePath)) return { type: "FeatureCollection", features: [] };
+  return JSON.parse(fs.readFileSync(filePath, "utf-8")) as GeoJSON.FeatureCollection;
 }
 
 export interface CoverageAnalyzeParams {
@@ -362,6 +516,7 @@ export interface CoverageAnalyzeParams {
   bufferKm?: number;
   targetMin?: number;
   speedsKmh?: Record<string, number>;
+  includeIsochronePolygon?: boolean;
 }
 
 /**
@@ -435,13 +590,37 @@ interface RoadIsochroneResult {
   }[];
 }
 
+interface BufferResult {
+  bufferUnion: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon> | null;
+  totalCityAreaKm2: number;
+  bufferCoveragePct: number;
+  kecamatanBuffer: {
+    namobj: string;
+    nama_kecamatan: string;
+    luas_km2: number;
+    buffer_pct: number;
+  }[];
+}
+
 const roadIsochroneCache = new Map<string, RoadIsochroneResult>();
+const bufferMetricsCache = new Map<string, BufferResult>();
 
 function computeBufferGeoAndMetrics(
   stations: SimulationStationInput[],
   bufferKm: number,
   kecMeta: CachedKecamatanMeta[],
-) {
+): BufferResult {
+  const cacheKey = JSON.stringify({
+    s: stations.map((st) => [Number(st.lat.toFixed(6)), Number(st.lon.toFixed(6))]),
+    b: bufferKm,
+  });
+  const cached = bufferMetricsCache.get(cacheKey);
+  if (cached) {
+    bufferMetricsCache.delete(cacheKey);
+    bufferMetricsCache.set(cacheKey, cached);
+    return cached;
+  }
+
   const bufferFeatures: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>[] = [];
   for (const st of stations) {
     const pt = turf.point([st.lon, st.lat], { nama_pos: st.nama_pos, is_simulasi: Boolean(st.is_simulasi) });
@@ -479,12 +658,19 @@ function computeBufferGeoAndMetrics(
   const bufferCoveragePct =
     totalCityAreaKm2 > 0 ? Math.round((totalBufCoveredKm2 / totalCityAreaKm2) * 1000) / 10 : 0;
 
-  return {
+  const result: BufferResult = {
     bufferUnion,
     totalCityAreaKm2: Math.round(totalCityAreaKm2 * 100) / 100,
     bufferCoveragePct,
     kecamatanBuffer,
   };
+
+  if (bufferMetricsCache.size >= 16) {
+    const oldest = bufferMetricsCache.keys().next().value;
+    if (oldest) bufferMetricsCache.delete(oldest);
+  }
+  bufferMetricsCache.set(cacheKey, result);
+  return result;
 }
 
 function computeRoadIsochroneCached(
@@ -492,6 +678,7 @@ function computeRoadIsochroneCached(
   targetMin: number,
   speedsKmh: Record<string, number>,
   corridorKm: number,
+  includeIsochronePolygon: boolean,
   data: CachedGeometryData,
 ): RoadIsochroneResult {
   const cacheKey = JSON.stringify({
@@ -499,6 +686,7 @@ function computeRoadIsochroneCached(
     t: targetMin,
     c: corridorKm,
     sp: speedsKmh,
+    p: includeIsochronePolygon,
   });
   const cached = roadIsochroneCache.get(cacheKey);
   if (cached) {
@@ -642,33 +830,36 @@ function computeRoadIsochroneCached(
     { precision: 5, coordinates: 2, mutate: true },
   );
 
-  const stationPts = stations.map(() => new Map<string, [number, number]>());
-  for (let i = 0; i < nodes.length; i++) {
-    const sIdx = nearestStationIdx[i];
-    if (sIdx >= 0 && distMin[i] <= targetMin) {
-      const key = `${nodes[i].lon.toFixed(3)},${nodes[i].lat.toFixed(3)}`;
-      if (!stationPts[sIdx].has(key)) {
-        stationPts[sIdx].set(key, [nodes[i].lon, nodes[i].lat]);
+  let isochronePolygon: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon> | null = null;
+  if (includeIsochronePolygon) {
+    const stationPts = stations.map(() => new Map<string, [number, number]>());
+    for (let i = 0; i < nodes.length; i++) {
+      const sIdx = nearestStationIdx[i];
+      if (sIdx >= 0 && distMin[i] <= targetMin) {
+        const key = `${nodes[i].lon.toFixed(3)},${nodes[i].lat.toFixed(3)}`;
+        if (!stationPts[sIdx].has(key)) {
+          stationPts[sIdx].set(key, [nodes[i].lon, nodes[i].lat]);
+        }
       }
     }
-  }
-  const isoHulls: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>[] = [];
-  for (let sIdx = 0; sIdx < stationPts.length; sIdx++) {
-    const coords = Array.from(stationPts[sIdx].values());
-    if (coords.length === 0) continue;
-    if (coords.length < 4) {
-      const b = turf.buffer(turf.point([stations[sIdx].lon, stations[sIdx].lat]), 0.35, {
-        units: "kilometers",
-        steps: 12,
-      });
-      if (b) isoHulls.push(b as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>);
-      continue;
+    const isoHulls: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>[] = [];
+    for (let sIdx = 0; sIdx < stationPts.length; sIdx++) {
+      const coords = Array.from(stationPts[sIdx].values());
+      if (coords.length === 0) continue;
+      if (coords.length < 4) {
+        const b = turf.buffer(turf.point([stations[sIdx].lon, stations[sIdx].lat]), 0.35, {
+          units: "kilometers",
+          steps: 12,
+        });
+        if (b) isoHulls.push(b as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>);
+        continue;
+      }
+      const fc = turf.featureCollection(coords.map((c) => turf.point(c)));
+      const hull = turf.concave(fc, { maxEdge: 1.0, units: "kilometers" }) ?? turf.convex(fc);
+      if (hull) isoHulls.push(hull as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>);
     }
-    const fc = turf.featureCollection(coords.map((c) => turf.point(c)));
-    const hull = turf.concave(fc, { maxEdge: 1.0, units: "kilometers" }) ?? turf.convex(fc);
-    if (hull) isoHulls.push(hull as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>);
+    isochronePolygon = unionFeatures(isoHulls);
   }
-  const isochronePolygon = unionFeatures(isoHulls);
 
   const kecCoveredCells = new Int32Array(kecMeta.length);
   let totalCityCells = 0;
@@ -760,7 +951,14 @@ export async function analyzeCoverage(params: CoverageAnalyzeParams) {
   const stations = params.stations.filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lon));
 
   const buf = computeBufferGeoAndMetrics(stations, bufferKm, data.kecMeta);
-  const iso = computeRoadIsochroneCached(stations, targetMin, speedsKmh, corridorKm, data);
+  const iso = computeRoadIsochroneCached(
+    stations,
+    targetMin,
+    speedsKmh,
+    corridorKm,
+    Boolean(params.includeIsochronePolygon),
+    data,
+  );
 
   const kecCoverage = buf.kecamatanBuffer.map((kb, idx) => {
     const ki = iso.kecIsoMetrics[idx];
