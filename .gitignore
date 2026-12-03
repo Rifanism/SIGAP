@@ -1,9 +1,12 @@
-# Dependencies
+# Dependencies & Python caches
 node_modules/
+__pycache__/
+*.pyc
 
-# Build outputs & TypeScript caches
+# Build outputs, Vercel CLI & TypeScript caches
 dist/
 *.tsbuildinfo
+.vercel/
 
 # Logs & OS / Editor files
 *.log
@@ -18,18 +21,21 @@ Thumbs.db
 .env.*
 !.env.example
 
-# SQLite runtime database & WAL lock files
+# SQLite runtime database & generated pre-baked cache
 data/webgis.db
 data/webgis.db-shm
 data/webgis.db-wal
 data/processed/network_prebaked.json
 
-# Raw GIS source datasets (preprocessed runtime files live in data/processed/)
+# Raw GIS source datasets (preprocessed runtime files live in data/processed/ and data/seed/)
 shapefiles/
 shapefiles2/
 shapefile3/
 geojson/
+titik_kejadian_kebakaran_50_berita.csv
 
-# Reference screenshots & temporary AI inspection artifacts
+# Reference screenshots, PDFs & temporary AI inspection artifacts
 dataset_kebakaran_pertahun/
+screenshot_*.png
 .taste-skill/
+*.pdf
