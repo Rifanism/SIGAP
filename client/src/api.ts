@@ -43,8 +43,8 @@ export const api = {
     jsonFetch<KecamatanGeoJSON>(`/api/layers/kecamatan${buildFilterSearch(filters)}`),
 
   getKotaLayer: () => jsonFetch<GeoJSON.FeatureCollection>("/api/layers/kota"),
-  getJalanLayer: () => jsonFetch<GeoJSON.FeatureCollection>("/api/layers/jalan"),
-  getPemukimanLayer: () => jsonFetch<GeoJSON.FeatureCollection>("/api/layers/pemukiman"),
+  getJalanLayer: () => jsonFetch<GeoJSON.FeatureCollection>("/data/jalan_bandar_lampung.geojson"),
+  getPemukimanLayer: () => jsonFetch<GeoJSON.FeatureCollection>("/data/pemukiman_bandar_lampung.geojson"),
   getObjekVitalLayer: () => jsonFetch<GeoJSON.FeatureCollection>("/api/layers/objek-vital"),
 
   getPosDamkar: () => jsonFetch<PosDamkar[]>("/api/pos-damkar"),

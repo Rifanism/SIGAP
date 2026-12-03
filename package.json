@@ -1,6 +1,7 @@
 {
   "name": "webgis-damkar-bandar-lampung",
   "private": true,
+  "type": "module",
   "scripts": {
     "prepare:layers": "python3 scripts/prepare_layers.py",
     "dev:server": "npm --prefix server run dev",

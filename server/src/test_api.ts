@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
+import { getPool } from "./db/database.js";
 import { createApp } from "./index.js";
 
 async function runTests() {
@@ -245,6 +246,7 @@ async function runTests() {
     console.log("ALL API & SPATIAL INTEGRATION TESTS PASSED");
   } finally {
     server.close();
+    await getPool().end().catch(() => undefined);
   }
 }
 

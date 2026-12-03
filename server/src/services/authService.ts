@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getDb } from "../db/database.js";
+import { getPool } from "../db/database.js";
 
 export const SESSION_COOKIE_NAME = "sigap_session";
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -70,27 +70,32 @@ export function parseSessionTokenFromCookie(cookieHeader: string | undefined): s
   return null;
 }
 
-export function authenticateAdmin(username: string, password: string): { token: string; user: AdminUser } | null {
-  const db = getDb();
+export async function authenticateAdmin(
+  username: string,
+  password: string,
+): Promise<{ token: string; user: AdminUser } | null> {
+  const pool = getPool();
   const cleanUser = username.trim();
   if (!cleanUser || !password) return null;
 
-  const row = db
-    .prepare("SELECT id, username, password_hash, salt FROM admin_users WHERE username = ?")
-    .get(cleanUser) as { id: number; username: string; password_hash: string; salt: string } | undefined;
+  const userRes = await pool.query<{ id: number; username: string; password_hash: string; salt: string }>(
+    "SELECT id, username, password_hash, salt FROM admin_users WHERE username = $1",
+    [cleanUser],
+  );
+  const row = userRes.rows[0];
 
   if (!row || !verifyPassword(password, row.salt, row.password_hash)) {
     return null;
   }
 
-  // Prune expired sessions opportunistically
-  db.prepare("DELETE FROM admin_sessions WHERE expires_at <= datetime('now')").run();
+  await pool.query("DELETE FROM admin_sessions WHERE expires_at <= NOW()");
 
   const token = crypto.randomBytes(32).toString("hex");
-  db.prepare(
+  await pool.query(
     `INSERT INTO admin_sessions (token, user_id, expires_at)
-     VALUES (?, ?, datetime('now', '+' || ? || ' seconds'))`,
-  ).run(token, row.id, SESSION_TTL_SECONDS);
+     VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 second'))`,
+    [token, row.id, SESSION_TTL_SECONDS],
+  );
 
   return {
     token,
@@ -98,45 +103,46 @@ export function authenticateAdmin(username: string, password: string): { token: 
   };
 }
 
-export function getAdminBySessionToken(token: string | null): AdminUser | null {
+export async function getAdminBySessionToken(token: string | null): Promise<AdminUser | null> {
   if (!token) return null;
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT u.id, u.username
-       FROM admin_sessions s
-       JOIN admin_users u ON u.id = s.user_id
-       WHERE s.token = ? AND s.expires_at > datetime('now')`,
-    )
-    .get(token) as AdminUser | undefined;
+  const pool = getPool();
+  const res = await pool.query<AdminUser>(
+    `SELECT u.id, u.username
+     FROM admin_sessions s
+     JOIN admin_users u ON u.id = s.user_id
+     WHERE s.token = $1 AND s.expires_at > NOW()`,
+    [token],
+  );
 
-  return row ?? null;
+  return res.rows[0] ?? null;
 }
 
-export function revokeSessionToken(token: string | null): void {
+export async function revokeSessionToken(token: string | null): Promise<void> {
   if (!token) return;
-  const db = getDb();
-  db.prepare("DELETE FROM admin_sessions WHERE token = ?").run(token);
+  const pool = getPool();
+  await pool.query("DELETE FROM admin_sessions WHERE token = $1", [token]);
 }
 
-export function changeAdminPassword(
+export async function changeAdminPassword(
   userId: number,
   currentPassword: string,
   newPassword: string,
-): { ok: boolean; error?: string } {
+): Promise<{ ok: boolean; error?: string }> {
   if (!newPassword || newPassword.length < 6) {
     return { ok: false, error: "Password baru minimal 6 karakter." };
   }
-  const db = getDb();
-  const row = db
-    .prepare("SELECT id, password_hash, salt FROM admin_users WHERE id = ?")
-    .get(userId) as { id: number; password_hash: string; salt: string } | undefined;
+  const pool = getPool();
+  const userRes = await pool.query<{ id: number; password_hash: string; salt: string }>(
+    "SELECT id, password_hash, salt FROM admin_users WHERE id = $1",
+    [userId],
+  );
+  const row = userRes.rows[0];
 
   if (!row || !verifyPassword(currentPassword, row.salt, row.password_hash)) {
     return { ok: false, error: "Password saat ini tidak sesuai." };
   }
 
   const { salt, hash } = hashPassword(newPassword);
-  db.prepare("UPDATE admin_users SET password_hash = ?, salt = ? WHERE id = ?").run(hash, salt, userId);
+  await pool.query("UPDATE admin_users SET password_hash = $1, salt = $2 WHERE id = $3", [hash, salt, userId]);
   return { ok: true };
 }

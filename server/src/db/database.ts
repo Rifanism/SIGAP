@@ -1,18 +1,25 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DatabaseSync } from "node:sqlite";
+import { Pool } from "pg";
 import { parse } from "csv-parse/sync";
 import { hashPassword } from "../services/authService.js";
 import { normalizeKecamatan } from "../utils/kecamatanNormalizer.js";
 import type { SystemConfig } from "../types.js";
 
+try {
+  process.loadEnvFile?.();
+} catch {
+  // .env file is optional (e.g. environment variables provided directly by Vercel)
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const ROOT_DIR = path.resolve(__dirname, "../../..");
+export const ROOT_DIR = fs.existsSync(path.join(process.cwd(), "data/processed"))
+  ? process.cwd()
+  : path.resolve(__dirname, "../../..");
 export const DATA_DIR = path.join(ROOT_DIR, "data");
 export const PROCESSED_DIR = path.join(DATA_DIR, "processed");
 export const SEED_DIR = path.join(DATA_DIR, "seed");
-export const DB_PATH = path.join(DATA_DIR, "webgis.db");
 
 export const DEFAULT_CONFIG: SystemConfig = {
   coverage: {
@@ -37,75 +44,100 @@ export const DEFAULT_CONFIG: SystemConfig = {
   },
 };
 
-let dbInstance: DatabaseSync | null = null;
+let poolInstance: Pool | null = null;
+let initPromise: Promise<void> | null = null;
 
-export function getDb(): DatabaseSync {
-  if (!dbInstance) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    dbInstance = new DatabaseSync(DB_PATH);
-    dbInstance.exec("PRAGMA busy_timeout = 5000;");
-    dbInstance.exec("PRAGMA journal_mode = WAL;");
-    dbInstance.exec("PRAGMA foreign_keys = ON;");
-    initSchema(dbInstance);
-    seedIfEmpty(dbInstance);
+export function getPool(): Pool {
+  if (!poolInstance) {
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) {
+      throw new Error("DATABASE_URL is not configured. Set DATABASE_URL in .env or environment variables.");
+    }
+    const isLocal =
+      connectionString.includes("localhost") ||
+      connectionString.includes("127.0.0.1") ||
+      connectionString.includes("sslmode=disable");
+
+    poolInstance = new Pool({
+      connectionString,
+      max: 5,
+      idleTimeoutMillis: 20000,
+      connectionTimeoutMillis: 10000,
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+    });
   }
-  return dbInstance;
+  return poolInstance;
 }
 
-function initSchema(db: DatabaseSync): void {
-  db.exec(`
+export async function ensureDbReady(): Promise<Pool> {
+  const pool = getPool();
+  if (!initPromise) {
+    initPromise = (async () => {
+      await initSchema(pool);
+      await seedIfEmpty(pool);
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  await initPromise;
+  return pool;
+}
+
+async function initSchema(pool: Pool): Promise<void> {
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS kecamatan (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       kode_kec TEXT NOT NULL DEFAULT '',
       namobj TEXT NOT NULL UNIQUE,
       nama_kecamatan TEXT NOT NULL,
-      luas_km2 REAL NOT NULL,
-      centroid_lat REAL NOT NULL,
-      centroid_lon REAL NOT NULL,
+      luas_km2 DOUBLE PRECISION NOT NULL,
+      centroid_lat DOUBLE PRECISION NOT NULL,
+      centroid_lon DOUBLE PRECISION NOT NULL,
       geometry_json TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS pos_damkar (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       nama_pos TEXT NOT NULL,
       kecamatan TEXT NOT NULL,
       alamat TEXT NOT NULL DEFAULT '',
-      lat REAL NOT NULL,
-      lon REAL NOT NULL,
+      lat DOUBLE PRECISION NOT NULL,
+      lon DOUBLE PRECISION NOT NULL,
       jumlah_armada INTEGER NOT NULL DEFAULT 1,
       kapasitas_air_liter INTEGER NOT NULL DEFAULT 5000,
       telepon TEXT NOT NULL DEFAULT '',
       status_aktif INTEGER NOT NULL DEFAULT 1,
       catatan TEXT NOT NULL DEFAULT '',
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
     CREATE TABLE IF NOT EXISTS kejadian_kebakaran (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       tanggal TEXT NOT NULL,
       tahun INTEGER NOT NULL,
       bulan INTEGER NOT NULL,
       kecamatan TEXT NOT NULL,
       kelurahan TEXT NOT NULL DEFAULT '',
       alamat TEXT NOT NULL DEFAULT '',
-      lat REAL NOT NULL,
-      lon REAL NOT NULL,
+      lat DOUBLE PRECISION NOT NULL,
+      lon DOUBLE PRECISION NOT NULL,
       penyebab TEXT NOT NULL DEFAULT 'Lain-Lain',
       objek_terdampak TEXT NOT NULL DEFAULT 'Lainnya',
       korban_jiwa INTEGER NOT NULL DEFAULT 0,
-      kerugian_juta REAL NOT NULL DEFAULT 0,
+      kerugian_juta DOUBLE PRECISION NOT NULL DEFAULT 0,
       sumber_tipe TEXT NOT NULL DEFAULT 'INPUT_WEB',
       sumber_judul TEXT NOT NULL DEFAULT '',
       sumber_url TEXT NOT NULL DEFAULT '',
       petugas_input TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
     CREATE INDEX IF NOT EXISTS idx_kejadian_ym ON kejadian_kebakaran(tahun, bulan);
     CREATE INDEX IF NOT EXISTS idx_kejadian_kec ON kejadian_kebakaran(kecamatan);
 
     CREATE TABLE IF NOT EXISTS rekap_bps_bulanan (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       tahun INTEGER NOT NULL,
       bulan INTEGER NOT NULL,
       nama_bulan TEXT NOT NULL,
@@ -122,182 +154,198 @@ function initSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS konfigurasi_sistem (
       key TEXT PRIMARY KEY,
       value_json TEXT NOT NULL,
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
     CREATE TABLE IF NOT EXISTS admin_users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       salt TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
     CREATE TABLE IF NOT EXISTS admin_sessions (
       token TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
-      expires_at TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+}
 
-  const kecCols = db.prepare("PRAGMA table_info(kecamatan)").all() as { name: string }[];
-  if (!kecCols.some((c) => c.name === "kode_kec")) {
-    db.exec("ALTER TABLE kecamatan ADD COLUMN kode_kec TEXT NOT NULL DEFAULT '';");
-  }
+async function seedIfEmpty(pool: Pool): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(982451)");
 
-  const posCols = db.prepare("PRAGMA table_info(pos_damkar)").all() as { name: string }[];
-  if (posCols.some((c) => c.name === "tipe")) {
-    db.exec("ALTER TABLE pos_damkar DROP COLUMN tipe;");
-  }
+    const kecRes = await client.query<{ cnt: number }>("SELECT COUNT(*)::int AS cnt FROM kecamatan");
+    if (kecRes.rows[0].cnt === 0) {
+      const kecPath = path.join(PROCESSED_DIR, "kecamatan_bandar_lampung.geojson");
+      if (fs.existsSync(kecPath)) {
+        const geojson = JSON.parse(fs.readFileSync(kecPath, "utf-8"));
+        for (const f of geojson.features) {
+          const p = f.properties;
+          await client.query(
+            `INSERT INTO kecamatan (kode_kec, namobj, nama_kecamatan, luas_km2, centroid_lat, centroid_lon, geometry_json)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (namobj) DO NOTHING`,
+            [
+              String(p.kode_kec || ""),
+              p.namobj,
+              p.nama_kecamatan,
+              Number(p.luas_km2),
+              Number(p.centroid_lat),
+              Number(p.centroid_lon),
+              JSON.stringify(f.geometry),
+            ],
+          );
+        }
+      }
+    }
 
-  const kejCols = db.prepare("PRAGMA table_info(kejadian_kebakaran)").all() as { name: string }[];
-  if (kejCols.some((c) => c.name === "akurasi_koordinat")) {
-    db.exec("ALTER TABLE kejadian_kebakaran DROP COLUMN akurasi_koordinat;");
+    const posRes = await client.query<{ cnt: number }>("SELECT COUNT(*)::int AS cnt FROM pos_damkar");
+    if (posRes.rows[0].cnt === 0) {
+      const posCsv = path.join(SEED_DIR, "pos_damkar.csv");
+      if (fs.existsSync(posCsv)) {
+        const rows = parse(fs.readFileSync(posCsv, "utf-8"), {
+          columns: true,
+          skip_empty_lines: true,
+        }) as Record<string, string>[];
+        for (const r of rows) {
+          const norm = normalizeKecamatan(r.kecamatan);
+          await client.query(
+            `INSERT INTO pos_damkar (nama_pos, kecamatan, alamat, lat, lon, jumlah_armada, kapasitas_air_liter, telepon, status_aktif, catatan)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+            [
+              r.nama_pos,
+              norm ? norm.displayName : r.kecamatan,
+              r.alamat || "",
+              Number(r.lat),
+              Number(r.lon),
+              Number(r.jumlah_armada || 1),
+              Number(r.kapasitas_air_liter || 5000),
+              r.telepon || "",
+              Number(r.status_aktif ?? 1),
+              r.catatan || "",
+            ],
+          );
+        }
+      }
+    }
+
+    const bpsRes = await client.query<{ cnt: number }>("SELECT COUNT(*)::int AS cnt FROM rekap_bps_bulanan");
+    if (bpsRes.rows[0].cnt === 0) {
+      const bpsCsv = path.join(SEED_DIR, "rekap_bps_bulanan.csv");
+      if (fs.existsSync(bpsCsv)) {
+        const rows = parse(fs.readFileSync(bpsCsv, "utf-8"), {
+          columns: true,
+          skip_empty_lines: true,
+        }) as Record<string, string>[];
+        for (const r of rows) {
+          await client.query(
+            `INSERT INTO rekap_bps_bulanan (tahun, bulan, nama_bulan, kompor, lampu, listrik, rokok, lain_lain, jumlah_total, sumber)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (tahun, bulan) DO NOTHING`,
+            [
+              Number(r.tahun),
+              Number(r.bulan),
+              r.nama_bulan,
+              Number(r.kompor || 0),
+              Number(r.lampu || 0),
+              Number(r.listrik || 0),
+              Number(r.rokok || 0),
+              Number(r.lain_lain || 0),
+              Number(r.jumlah_total || 0),
+              r.sumber || "BPS Kota Bandar Lampung",
+            ],
+          );
+        }
+      }
+    }
+
+    const kejRes = await client.query<{ cnt: number }>("SELECT COUNT(*)::int AS cnt FROM kejadian_kebakaran");
+    if (kejRes.rows[0].cnt === 0) {
+      const kejCsv = path.join(SEED_DIR, "kejadian_kebakaran_awal.csv");
+      if (fs.existsSync(kejCsv)) {
+        const rows = parse(fs.readFileSync(kejCsv, "utf-8"), {
+          columns: true,
+          skip_empty_lines: true,
+        }) as Record<string, string>[];
+        for (const r of rows) {
+          const norm = normalizeKecamatan(r.kecamatan);
+          const dt = r.tanggal;
+          const [yr, mo] = dt.split("-").map(Number);
+          await client.query(
+            `INSERT INTO kejadian_kebakaran (
+              tanggal, tahun, bulan, kecamatan, kelurahan, alamat, lat, lon,
+              penyebab, objek_terdampak, korban_jiwa, kerugian_juta,
+              sumber_tipe, sumber_judul, sumber_url, petugas_input
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+            [
+              dt,
+              yr,
+              mo,
+              norm ? norm.displayName : r.kecamatan,
+              r.kelurahan || "",
+              r.alamat || "",
+              Number(r.lat),
+              Number(r.lon),
+              r.penyebab || "Lain-Lain",
+              r.objek_terdampak || "Lainnya",
+              Number(r.korban_jiwa || 0),
+              Number(r.kerugian_juta || 0),
+              r.sumber_tipe || "BERITA",
+              r.sumber_judul || "",
+              r.sumber_url || "",
+              r.petugas_input || "Seed Awal",
+            ],
+          );
+        }
+      }
+    }
+
+    const cfgRes = await client.query<{ value_json: string }>(
+      "SELECT value_json FROM konfigurasi_sistem WHERE key = 'system_config'",
+    );
+    if (cfgRes.rowCount === 0) {
+      await client.query(
+        `INSERT INTO konfigurasi_sistem (key, value_json)
+         VALUES ('system_config', $1)
+         ON CONFLICT (key) DO NOTHING`,
+        [JSON.stringify(DEFAULT_CONFIG)],
+      );
+    }
+
+    const adminRes = await client.query<{ cnt: number }>("SELECT COUNT(*)::int AS cnt FROM admin_users");
+    if (adminRes.rows[0].cnt === 0) {
+      const defaultUsername = (process.env.ADMIN_USERNAME || "admin").trim();
+      const defaultPassword = process.env.ADMIN_PASSWORD || "admin123";
+      const { salt, hash } = hashPassword(defaultPassword);
+      await client.query(
+        `INSERT INTO admin_users (username, password_hash, salt)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (username) DO NOTHING`,
+        [defaultUsername, hash, salt],
+      );
+    }
+
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
   }
 }
 
-function seedIfEmpty(db: DatabaseSync): void {
-  const kecCount = (db.prepare("SELECT COUNT(*) AS cnt FROM kecamatan").get() as { cnt: number }).cnt;
-  if (kecCount === 0) {
-    const kecPath = path.join(PROCESSED_DIR, "kecamatan_bandar_lampung.geojson");
-    if (fs.existsSync(kecPath)) {
-      const geojson = JSON.parse(fs.readFileSync(kecPath, "utf-8"));
-      const stmt = db.prepare(`
-        INSERT INTO kecamatan (kode_kec, namobj, nama_kecamatan, luas_km2, centroid_lat, centroid_lon, geometry_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const f of geojson.features) {
-        const p = f.properties;
-        stmt.run(
-          String(p.kode_kec || ""),
-          p.namobj,
-          p.nama_kecamatan,
-          Number(p.luas_km2),
-          Number(p.centroid_lat),
-          Number(p.centroid_lon),
-          JSON.stringify(f.geometry),
-        );
-      }
-    }
-  }
-
-  const posCount = (db.prepare("SELECT COUNT(*) AS cnt FROM pos_damkar").get() as { cnt: number }).cnt;
-  if (posCount === 0) {
-    const posCsv = path.join(SEED_DIR, "pos_damkar.csv");
-    if (fs.existsSync(posCsv)) {
-      const rows = parse(fs.readFileSync(posCsv, "utf-8"), { columns: true, skip_empty_lines: true }) as Record<string, string>[];
-      const stmt = db.prepare(`
-        INSERT INTO pos_damkar (nama_pos, kecamatan, alamat, lat, lon, jumlah_armada, kapasitas_air_liter, telepon, status_aktif, catatan)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const r of rows) {
-        const norm = normalizeKecamatan(r.kecamatan);
-        stmt.run(
-          r.nama_pos,
-          norm ? norm.displayName : r.kecamatan,
-          r.alamat || "",
-          Number(r.lat),
-          Number(r.lon),
-          Number(r.jumlah_armada || 1),
-          Number(r.kapasitas_air_liter || 5000),
-          r.telepon || "",
-          Number(r.status_aktif ?? 1),
-          r.catatan || "",
-        );
-      }
-    }
-  }
-
-  const bpsCount = (db.prepare("SELECT COUNT(*) AS cnt FROM rekap_bps_bulanan").get() as { cnt: number }).cnt;
-  if (bpsCount === 0) {
-    const bpsCsv = path.join(SEED_DIR, "rekap_bps_bulanan.csv");
-    if (fs.existsSync(bpsCsv)) {
-      const rows = parse(fs.readFileSync(bpsCsv, "utf-8"), { columns: true, skip_empty_lines: true }) as Record<string, string>[];
-      const stmt = db.prepare(`
-        INSERT INTO rekap_bps_bulanan (tahun, bulan, nama_bulan, kompor, lampu, listrik, rokok, lain_lain, jumlah_total, sumber)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const r of rows) {
-        stmt.run(
-          Number(r.tahun),
-          Number(r.bulan),
-          r.nama_bulan,
-          Number(r.kompor || 0),
-          Number(r.lampu || 0),
-          Number(r.listrik || 0),
-          Number(r.rokok || 0),
-          Number(r.lain_lain || 0),
-          Number(r.jumlah_total || 0),
-          r.sumber || "BPS Kota Bandar Lampung",
-        );
-      }
-    }
-  }
-
-  const kejCount = (db.prepare("SELECT COUNT(*) AS cnt FROM kejadian_kebakaran").get() as { cnt: number }).cnt;
-  if (kejCount === 0) {
-    const kejCsv = path.join(SEED_DIR, "kejadian_kebakaran_awal.csv");
-    if (fs.existsSync(kejCsv)) {
-      const rows = parse(fs.readFileSync(kejCsv, "utf-8"), { columns: true, skip_empty_lines: true }) as Record<string, string>[];
-      const stmt = db.prepare(`
-        INSERT INTO kejadian_kebakaran (
-          tanggal, tahun, bulan, kecamatan, kelurahan, alamat, lat, lon,
-          penyebab, objek_terdampak, korban_jiwa, kerugian_juta,
-          sumber_tipe, sumber_judul, sumber_url, petugas_input
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const r of rows) {
-        const norm = normalizeKecamatan(r.kecamatan);
-        const dt = r.tanggal;
-        const [yr, mo] = dt.split("-").map(Number);
-        stmt.run(
-          dt,
-          yr,
-          mo,
-          norm ? norm.displayName : r.kecamatan,
-          r.kelurahan || "",
-          r.alamat || "",
-          Number(r.lat),
-          Number(r.lon),
-          r.penyebab || "Lain-Lain",
-          r.objek_terdampak || "Lainnya",
-          Number(r.korban_jiwa || 0),
-          Number(r.kerugian_juta || 0),
-          r.sumber_tipe || "BERITA",
-          r.sumber_judul || "",
-          r.sumber_url || "",
-          r.petugas_input || "Seed Awal",
-        );
-      }
-    }
-  }
-
-  const cfgRow = db.prepare("SELECT value_json FROM konfigurasi_sistem WHERE key = 'system_config'").get();
-  if (!cfgRow) {
-    db.prepare("INSERT INTO konfigurasi_sistem (key, value_json) VALUES ('system_config', ?)").run(
-      JSON.stringify(DEFAULT_CONFIG),
-    );
-  }
-
-  const adminCount = (db.prepare("SELECT COUNT(*) AS cnt FROM admin_users").get() as { cnt: number }).cnt;
-  if (adminCount === 0) {
-    const defaultUsername = (process.env.ADMIN_USERNAME || "admin").trim();
-    const defaultPassword = process.env.ADMIN_PASSWORD || "admin123";
-    const { salt, hash } = hashPassword(defaultPassword);
-    db.prepare("INSERT INTO admin_users (username, password_hash, salt) VALUES (?, ?, ?)").run(
-      defaultUsername,
-      hash,
-      salt,
-    );
-  }
-}
-
-export function getSystemConfig(): SystemConfig {
-  const db = getDb();
-  const row = db.prepare("SELECT value_json FROM konfigurasi_sistem WHERE key = 'system_config'").get() as
-    | { value_json: string }
-    | undefined;
+export async function getSystemConfig(): Promise<SystemConfig> {
+  const pool = getPool();
+  const res = await pool.query<{ value_json: string }>(
+    "SELECT value_json FROM konfigurasi_sistem WHERE key = 'system_config'",
+  );
+  const row = res.rows[0];
   if (!row) return DEFAULT_CONFIG;
   try {
     const parsed = JSON.parse(row.value_json);
@@ -314,12 +362,13 @@ export function getSystemConfig(): SystemConfig {
   }
 }
 
-export function saveSystemConfig(nextConfig: SystemConfig): SystemConfig {
-  const db = getDb();
-  db.prepare(
+export async function saveSystemConfig(nextConfig: SystemConfig): Promise<SystemConfig> {
+  const pool = getPool();
+  await pool.query(
     `INSERT INTO konfigurasi_sistem (key, value_json, updated_at)
-     VALUES ('system_config', ?, datetime('now'))
-     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = datetime('now')`,
-  ).run(JSON.stringify(nextConfig));
+     VALUES ('system_config', $1, NOW())
+     ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = NOW()`,
+    [JSON.stringify(nextConfig)],
+  );
   return nextConfig;
 }

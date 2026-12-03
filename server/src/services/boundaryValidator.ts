@@ -1,5 +1,5 @@
 import * as turf from "@turf/turf";
-import { getDb } from "../db/database.js";
+import { getPool } from "../db/database.js";
 import type { KecamatanRecord } from "../types.js";
 
 interface CachedKecPolygon {
@@ -15,10 +15,10 @@ export function invalidateBoundaryCache(): void {
   cachedPolygons = null;
 }
 
-function getPolygons(): CachedKecPolygon[] {
+async function getPolygons(): Promise<CachedKecPolygon[]> {
   if (cachedPolygons) return cachedPolygons;
-  const db = getDb();
-  const rows = db.prepare("SELECT * FROM kecamatan").all() as unknown as KecamatanRecord[];
+  const pool = getPool();
+  const { rows } = await pool.query<KecamatanRecord>("SELECT * FROM kecamatan");
   cachedPolygons = rows.map((row) => {
     const geom = JSON.parse(row.geometry_json) as GeoJSON.Polygon | GeoJSON.MultiPolygon;
     const feature = turf.feature(geom);
@@ -32,15 +32,15 @@ function getPolygons(): CachedKecPolygon[] {
   return cachedPolygons;
 }
 
-export function validatePointInBandarLampung(
+export async function validatePointInBandarLampung(
   lat: number,
   lon: number,
-): { valid: true; namobj: string; nama_kecamatan: string } | { valid: false } {
+): Promise<{ valid: true; namobj: string; nama_kecamatan: string } | { valid: false }> {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
     return { valid: false };
   }
   const pt = turf.point([lon, lat]);
-  const polygons = getPolygons();
+  const polygons = await getPolygons();
 
   for (const poly of polygons) {
     const [minX, minY, maxX, maxY] = poly.bbox;

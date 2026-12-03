@@ -30,8 +30,8 @@ WebGIS interaktif untuk analisis jangkauan layanan pos pemadam kebakaran, pemeta
 
 ## Teknologi yang Digunakan
 
-- **Frontend**: React 19, Vite, Tailwind CSS, Leaflet.js, Turf.js (`@turf/turf`)
-- **Backend**: Node.js (22+), Express.js
+- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS, Leaflet.js, Turf.js (`@turf/turf`), Sonner
+- **Backend**: Node.js (22+), Express.js, TypeScript, PostgreSQL (`pg`), Turf.js
 - **Preprocessing Spasial**: Python 3 + GDAL/OGR (`scripts/prepare_layers.py`)
 
 ---
@@ -40,22 +40,23 @@ WebGIS interaktif untuk analisis jangkauan layanan pos pemadam kebakaran, pemeta
 
 ```text
 webgis/
+├── api/                    # Entry point Vercel Serverless Function
 ├── client/                 # Aplikasi Frontend React + Vite + Leaflet
 │   └── src/
 │       ├── components/     # MapView, ControlSidebar, DataManagerModal, LoginModal, dll.
 │       └── utils/          # choropleth, topologySimplify, boundary
 ├── server/                 # Backend Express API + Layanan Spasial
 │   └── src/
-│       ├── db/             # Inisialisasi skema & seeding SQLite (database.ts)
+│       ├── db/             # Inisialisasi skema & seeding PostgreSQL
 │       ├── middleware/     # Proteksi route admin (requireAdmin.ts)
 │       ├── routes/         # Endpoint /api/auth, /layers, /pos-damkar, /coverage, /kejadian, /bps-rekap, /config
 │       └── services/       # Graf Dijkstra (roadNetworkService.ts), validasi batas, auth
+├── public/data/            # Salinan GeoJSON statis besar untuk CDN
 ├── scripts/
 │   └── prepare_layers.py   # Preprocessing shapefile -> GeoJSON bersih (WGS84)
 ├── data/
 │   ├── processed/          # GeoJSON hasil olahan (kecamatan, kota, jalan, pemukiman, objek vital)
-│   ├── seed/               # CSV data awal (pos_damkar, kejadian_kebakaran_awal, rekap_bps_bulanan)
-│   └── webgis.db           # Database SQLite runtime (otomatis dibuat saat startup)
+│   └── seed/               # CSV data awal
 └── docs/                   # Gambar preview untuk dokumentasi
 ```
 
@@ -65,11 +66,14 @@ webgis/
 
 ### Prasyarat
 - **Node.js v22+**
+- **PostgreSQL**
 - **npm**
 - *(Opsional)* **Python 3 + GDAL (`osgeo`)** jika ingin menjalankan ulang skrip preprocessing shapefile.
 
-### 1. Instalasi Dependensi
+### 1. Instalasi Dependensi & Konfigurasi `.env`
 ```bash
+cp .env.example .env
+# Isi DATABASE_URL dengan URL PostgreSQL
 npm --prefix server install
 npm --prefix client install
 ```
@@ -98,6 +102,6 @@ npm run test:api
 ---
 
 ## Sumber Data Spasial
-- **Batas Administrasi Kecamatan, Jaringan Jalan, Area Pemukiman, Objek Vital**: Badan Informasi Geospasial (BIG) Ina-Geoportal RBI 1:50.000 & penyelarasan batas OSM.
-- **Pos Pemadam Kebakaran**: Dinas Pemadam Kebakaran dan Penyelamatan (Damkarmat) Kota Bandar Lampung.
+- **Batas Administrasi Kecamatan, Jaringan Jalan, Area Pemukiman**: Indonesia Geospasial RBI 1:50.000 & penyelarasan batas OSM.
+- **Pos Pemadam Kebakaran**: Dinas Pemadam Kebakaran dan Penyelamatan Kota Bandar Lampung.
 - **Kejadian Kebakaran & Rekapitulasi Bulanan**: Arsip pemberitaan lokal & BPS Kota Bandar Lampung.

@@ -1,129 +1,142 @@
 import { Router } from "express";
-import { getDb } from "../db/database.js";
+import { getPool } from "../db/database.js";
 import { requireAdmin } from "../middleware/requireAdmin.js";
 import { validatePointInBandarLampung } from "../services/boundaryValidator.js";
 import { analyzeBufferOnly, analyzeCoverage } from "../services/roadNetworkService.js";
+import { asyncHandler } from "../utils/asyncHandler.js";
 import { normalizeKecamatan } from "../utils/kecamatanNormalizer.js";
 import type { PosDamkarRecord, SimulationStationInput } from "../types.js";
 
 export const posDamkarRouter = Router();
 export const coverageRouter = Router();
 
-posDamkarRouter.get("/", (_req, res, next) => {
-  try {
-    const db = getDb();
-    const rows = db.prepare("SELECT * FROM pos_damkar ORDER BY nama_pos").all();
+posDamkarRouter.get(
+  "/",
+  asyncHandler(async (_req, res) => {
+    const pool = getPool();
+    const { rows } = await pool.query<PosDamkarRecord>("SELECT * FROM pos_damkar ORDER BY nama_pos");
     res.json(rows);
-  } catch (err) {
-    next(err);
-  }
-});
+  }),
+);
 
-posDamkarRouter.post("/", requireAdmin, (req, res) => {
-  const db = getDb();
-  const { nama_pos, kecamatan, alamat, lat, lon, jumlah_armada, kapasitas_air_liter, telepon, status_aktif, catatan } =
-    req.body;
+posDamkarRouter.post(
+  "/",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const pool = getPool();
+    const { nama_pos, kecamatan, alamat, lat, lon, jumlah_armada, kapasitas_air_liter, telepon, status_aktif, catatan } =
+      req.body;
 
-  if (!nama_pos || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) {
-    res.status(400).json({ error: "nama_pos, lat, dan lon wajib diisi dengan angka valid." });
-    return;
-  }
+    if (!nama_pos || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) {
+      res.status(400).json({ error: "nama_pos, lat, dan lon wajib diisi dengan angka valid." });
+      return;
+    }
 
-  const check = validatePointInBandarLampung(Number(lat), Number(lon));
-  if (!check.valid) {
-    res.status(400).json({
-      error: `Lokasi Pos Damkar (${lat}, ${lon}) tidak valid: berada di luar batas wilayah Kota Bandar Lampung.`,
-    });
-    return;
-  }
+    const check = await validatePointInBandarLampung(Number(lat), Number(lon));
+    if (!check.valid) {
+      res.status(400).json({
+        error: `Lokasi Pos Damkar (${lat}, ${lon}) tidak valid: berada di luar batas wilayah Kota Bandar Lampung.`,
+      });
+      return;
+    }
 
-  const norm = normalizeKecamatan(kecamatan);
-  const kecName = norm ? norm.displayName : check.nama_kecamatan;
+    const norm = normalizeKecamatan(kecamatan);
+    const kecName = norm ? norm.displayName : check.nama_kecamatan;
 
-  const result = db
-    .prepare(
+    const result = await pool.query<PosDamkarRecord>(
       `INSERT INTO pos_damkar (nama_pos, kecamatan, alamat, lat, lon, jumlah_armada, kapasitas_air_liter, telepon, status_aktif, catatan, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
-    )
-    .run(
-      String(nama_pos).trim(),
-      kecName,
-      String(alamat || ""),
-      Number(lat),
-      Number(lon),
-      Number(jumlah_armada ?? 1),
-      Number(kapasitas_air_liter ?? 5000),
-      String(telepon || ""),
-      status_aktif === false || status_aktif === 0 ? 0 : 1,
-      String(catatan || ""),
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+       RETURNING *`,
+      [
+        String(nama_pos).trim(),
+        kecName,
+        String(alamat || ""),
+        Number(lat),
+        Number(lon),
+        Number(jumlah_armada ?? 1),
+        Number(kapasitas_air_liter ?? 5000),
+        String(telepon || ""),
+        status_aktif === false || status_aktif === 0 ? 0 : 1,
+        String(catatan || ""),
+      ],
     );
 
-  const created = db.prepare("SELECT * FROM pos_damkar WHERE id = ?").get(result.lastInsertRowid);
-  res.status(201).json(created);
-});
+    res.status(201).json(result.rows[0]);
+  }),
+);
 
-posDamkarRouter.put("/:id", requireAdmin, (req, res) => {
-  const db = getDb();
-  const id = Number(req.params.id);
-  const existing = db.prepare("SELECT * FROM pos_damkar WHERE id = ?").get(id) as PosDamkarRecord | undefined;
-  if (!existing) {
-    res.status(404).json({ error: "Pos Damkar tidak ditemukan." });
-    return;
-  }
+posDamkarRouter.put(
+  "/:id",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const pool = getPool();
+    const id = Number(req.params.id);
+    const existingRes = await pool.query<PosDamkarRecord>("SELECT * FROM pos_damkar WHERE id = $1", [id]);
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      res.status(404).json({ error: "Pos Damkar tidak ditemukan." });
+      return;
+    }
 
-  const nextLat = req.body.lat !== undefined ? Number(req.body.lat) : existing.lat;
-  const nextLon = req.body.lon !== undefined ? Number(req.body.lon) : existing.lon;
-  const check = validatePointInBandarLampung(nextLat, nextLon);
-  if (!check.valid) {
-    res.status(400).json({
-      error: `Lokasi Pos Damkar (${nextLat}, ${nextLon}) tidak valid: berada di luar batas wilayah Kota Bandar Lampung.`,
-    });
-    return;
-  }
+    const nextLat = req.body.lat !== undefined ? Number(req.body.lat) : existing.lat;
+    const nextLon = req.body.lon !== undefined ? Number(req.body.lon) : existing.lon;
+    const check = await validatePointInBandarLampung(nextLat, nextLon);
+    if (!check.valid) {
+      res.status(400).json({
+        error: `Lokasi Pos Damkar (${nextLat}, ${nextLon}) tidak valid: berada di luar batas wilayah Kota Bandar Lampung.`,
+      });
+      return;
+    }
 
-  const norm = req.body.kecamatan ? normalizeKecamatan(req.body.kecamatan) : null;
-  const kecName = norm ? norm.displayName : req.body.kecamatan ?? existing.kecamatan;
+    const norm = req.body.kecamatan ? normalizeKecamatan(req.body.kecamatan) : null;
+    const kecName = norm ? norm.displayName : req.body.kecamatan ?? existing.kecamatan;
 
-  db.prepare(
-    `UPDATE pos_damkar
-     SET nama_pos = ?, kecamatan = ?, alamat = ?, lat = ?, lon = ?,
-         jumlah_armada = ?, kapasitas_air_liter = ?, telepon = ?, status_aktif = ?, catatan = ?, updated_at = datetime('now')
-     WHERE id = ?`,
-  ).run(
-    req.body.nama_pos ?? existing.nama_pos,
-    kecName,
-    req.body.alamat ?? existing.alamat,
-    nextLat,
-    nextLon,
-    req.body.jumlah_armada !== undefined ? Number(req.body.jumlah_armada) : existing.jumlah_armada,
-    req.body.kapasitas_air_liter !== undefined ? Number(req.body.kapasitas_air_liter) : existing.kapasitas_air_liter,
-    req.body.telepon ?? existing.telepon,
-    req.body.status_aktif !== undefined ? (req.body.status_aktif ? 1 : 0) : existing.status_aktif,
-    req.body.catatan ?? existing.catatan,
-    id,
-  );
+    const updatedRes = await pool.query<PosDamkarRecord>(
+      `UPDATE pos_damkar
+       SET nama_pos = $1, kecamatan = $2, alamat = $3, lat = $4, lon = $5,
+           jumlah_armada = $6, kapasitas_air_liter = $7, telepon = $8, status_aktif = $9, catatan = $10, updated_at = NOW()
+       WHERE id = $11
+       RETURNING *`,
+      [
+        req.body.nama_pos ?? existing.nama_pos,
+        kecName,
+        req.body.alamat ?? existing.alamat,
+        nextLat,
+        nextLon,
+        req.body.jumlah_armada !== undefined ? Number(req.body.jumlah_armada) : existing.jumlah_armada,
+        req.body.kapasitas_air_liter !== undefined ? Number(req.body.kapasitas_air_liter) : existing.kapasitas_air_liter,
+        req.body.telepon ?? existing.telepon,
+        req.body.status_aktif !== undefined ? (req.body.status_aktif ? 1 : 0) : existing.status_aktif,
+        req.body.catatan ?? existing.catatan,
+        id,
+      ],
+    );
 
-  const updated = db.prepare("SELECT * FROM pos_damkar WHERE id = ?").get(id);
-  res.json(updated);
-});
+    res.json(updatedRes.rows[0]);
+  }),
+);
 
-posDamkarRouter.delete("/:id", requireAdmin, (req, res) => {
-  const db = getDb();
-  const id = Number(req.params.id);
-  const info = db.prepare("DELETE FROM pos_damkar WHERE id = ?").run(id);
-  if (info.changes === 0) {
-    res.status(404).json({ error: "Pos Damkar tidak ditemukan." });
-    return;
-  }
-  res.json({ deleted: true, id });
-});
+posDamkarRouter.delete(
+  "/:id",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const pool = getPool();
+    const id = Number(req.params.id);
+    const info = await pool.query("DELETE FROM pos_damkar WHERE id = $1", [id]);
+    if (info.rowCount === 0) {
+      res.status(404).json({ error: "Pos Damkar tidak ditemukan." });
+      return;
+    }
+    res.json({ deleted: true, id });
+  }),
+);
 
-function resolveActiveStations(
+async function resolveActiveStations(
   disabledIds: number[] = [],
   simulationStations: SimulationStationInput[] = [],
-): { error?: string; stations: SimulationStationInput[] } {
+): Promise<{ error?: string; stations: SimulationStationInput[] }> {
   for (const sim of simulationStations) {
-    const check = validatePointInBandarLampung(Number(sim.lat), Number(sim.lon));
+    const check = await validatePointInBandarLampung(Number(sim.lat), Number(sim.lon));
     if (!check.valid) {
       return {
         error: `Titik simulasi '${sim.nama_pos}' (${sim.lat}, ${sim.lon}) berada di luar batas Kota Bandar Lampung.`,
@@ -132,9 +145,9 @@ function resolveActiveStations(
     }
   }
 
-  const db = getDb();
+  const pool = getPool();
   const disabledSet = new Set(disabledIds.map(Number));
-  const dbStations = db.prepare("SELECT * FROM pos_damkar WHERE status_aktif = 1").all() as unknown as PosDamkarRecord[];
+  const { rows: dbStations } = await pool.query<PosDamkarRecord>("SELECT * FROM pos_damkar WHERE status_aktif = 1");
 
   const combined: SimulationStationInput[] = [
     ...dbStations
@@ -157,58 +170,64 @@ function resolveActiveStations(
   return { stations: combined };
 }
 
-coverageRouter.post("/analyze", (req, res) => {
-  const {
-    bufferKm,
-    targetMin,
-    speedsKmh,
-    disabledIds = [],
-    simulationStations = [],
-  }: {
-    bufferKm?: number;
-    targetMin?: number;
-    speedsKmh?: Record<string, number>;
-    disabledIds?: number[];
-    simulationStations?: SimulationStationInput[];
-  } = req.body ?? {};
+coverageRouter.post(
+  "/analyze",
+  asyncHandler(async (req, res) => {
+    const {
+      bufferKm,
+      targetMin,
+      speedsKmh,
+      disabledIds = [],
+      simulationStations = [],
+    }: {
+      bufferKm?: number;
+      targetMin?: number;
+      speedsKmh?: Record<string, number>;
+      disabledIds?: number[];
+      simulationStations?: SimulationStationInput[];
+    } = req.body ?? {};
 
-  const resolved = resolveActiveStations(disabledIds, simulationStations);
-  if (resolved.error) {
-    res.status(400).json({ error: resolved.error });
-    return;
-  }
+    const resolved = await resolveActiveStations(disabledIds, simulationStations);
+    if (resolved.error) {
+      res.status(400).json({ error: resolved.error });
+      return;
+    }
 
-  const analysis = analyzeCoverage({
-    stations: resolved.stations,
-    bufferKm: bufferKm !== undefined ? Number(bufferKm) : undefined,
-    targetMin: targetMin !== undefined ? Number(targetMin) : undefined,
-    speedsKmh,
-  });
+    const analysis = await analyzeCoverage({
+      stations: resolved.stations,
+      bufferKm: bufferKm !== undefined ? Number(bufferKm) : undefined,
+      targetMin: targetMin !== undefined ? Number(targetMin) : undefined,
+      speedsKmh,
+    });
 
-  res.json(analysis);
-});
+    res.json(analysis);
+  }),
+);
 
-coverageRouter.post("/buffer", (req, res) => {
-  const {
-    bufferKm,
-    disabledIds = [],
-    simulationStations = [],
-  }: {
-    bufferKm?: number;
-    disabledIds?: number[];
-    simulationStations?: SimulationStationInput[];
-  } = req.body ?? {};
+coverageRouter.post(
+  "/buffer",
+  asyncHandler(async (req, res) => {
+    const {
+      bufferKm,
+      disabledIds = [],
+      simulationStations = [],
+    }: {
+      bufferKm?: number;
+      disabledIds?: number[];
+      simulationStations?: SimulationStationInput[];
+    } = req.body ?? {};
 
-  const resolved = resolveActiveStations(disabledIds, simulationStations);
-  if (resolved.error) {
-    res.status(400).json({ error: resolved.error });
-    return;
-  }
+    const resolved = await resolveActiveStations(disabledIds, simulationStations);
+    if (resolved.error) {
+      res.status(400).json({ error: resolved.error });
+      return;
+    }
 
-  const result = analyzeBufferOnly({
-    stations: resolved.stations,
-    bufferKm: bufferKm !== undefined ? Number(bufferKm) : undefined,
-  });
+    const result = await analyzeBufferOnly({
+      stations: resolved.stations,
+      bufferKm: bufferKm !== undefined ? Number(bufferKm) : undefined,
+    });
 
-  res.json(result);
-});
+    res.json(result);
+  }),
+);

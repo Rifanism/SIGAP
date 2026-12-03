@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as turf from "@turf/turf";
-import { PROCESSED_DIR, getDb, getSystemConfig } from "../db/database.js";
+import { PROCESSED_DIR, getPool, getSystemConfig } from "../db/database.js";
 import type { KecamatanRecord, SimulationStationInput } from "../types.js";
 
 interface GraphNode {
@@ -57,9 +57,11 @@ interface CachedGeometryData {
 }
 
 let cachedData: CachedGeometryData | null = null;
+let loadingDataPromise: Promise<CachedGeometryData> | null = null;
 
 export function invalidateCoverageCache(): void {
   cachedData = null;
+  loadingDataPromise = null;
 }
 
 function quantKey(lon: number, lat: number): string {
@@ -76,10 +78,16 @@ function haversineKm(lon1: number, lat1: number, lon2: number, lat2: number): nu
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function loadStaticGeometries(): CachedGeometryData {
+async function loadStaticGeometries(): Promise<CachedGeometryData> {
   if (cachedData) return cachedData;
+  if (loadingDataPromise) return loadingDataPromise;
 
-  const roadPath = path.join(PROCESSED_DIR, "jalan_bandar_lampung.geojson");
+  loadingDataPromise = (async () => {
+    const pool = getPool();
+    const kecRes = await pool.query<KecamatanRecord>("SELECT * FROM kecamatan ORDER BY nama_kecamatan");
+    const kecRows = kecRes.rows;
+
+    const roadPath = path.join(PROCESSED_DIR, "jalan_bandar_lampung.geojson");
   const settlePath = path.join(PROCESSED_DIR, "pemukiman_bandar_lampung.geojson");
   const vitalPath = path.join(PROCESSED_DIR, "objek_vital_bandar_lampung.geojson");
 
@@ -200,8 +208,6 @@ function loadStaticGeometries(): CachedGeometryData {
   }
 
   // Build spatial grid (~165 m per cell) over Bandar Lampung once for fast, OOM-free coverage metrics
-  const db = getDb();
-  const kecRows = db.prepare("SELECT * FROM kecamatan ORDER BY nama_kecamatan").all() as unknown as KecamatanRecord[];
   const kecMeta: CachedKecamatanMeta[] = kecRows.map((k) => {
     const f = turf.feature(JSON.parse(k.geometry_json) as GeoJSON.Polygon | GeoJSON.MultiPolygon);
     const bbox = turf.bbox(f) as [number, number, number, number];
@@ -265,6 +271,12 @@ function loadStaticGeometries(): CachedGeometryData {
     grid: { minLon, minLat, stepDeg, cols, rows, cellKecIdx, cellIsSettle, kecTotalCells, totalSettleCells },
   };
   return cachedData;
+  })().catch((err) => {
+    loadingDataPromise = null;
+    throw err;
+  });
+
+  return loadingDataPromise;
 }
 
 class MinHeap {
@@ -331,8 +343,8 @@ function unionFeatures(
   }
 }
 
-export function getStaticContextLayer(name: "jalan" | "pemukiman" | "objek-vital"): GeoJSON.FeatureCollection {
-  const data = loadStaticGeometries();
+export async function getStaticContextLayer(name: "jalan" | "pemukiman" | "objek-vital"): Promise<GeoJSON.FeatureCollection> {
+  const data = await loadStaticGeometries();
   if (name === "jalan") return data.roadCollection;
   if (name === "objek-vital") return data.vitalCollection;
   return {
@@ -594,38 +606,41 @@ function computeRoadIsochroneCached(
   const stitchedMedium = stitchExactRoadPolylines(bandBuckets.medium);
   const stitchedFast = stitchExactRoadPolylines(bandBuckets.fast);
 
-  const isochroneRoads: GeoJSON.FeatureCollection = {
-    type: "FeatureCollection",
-    features: [
-      ...(stitchedOuter.length
-        ? [
-            {
-              type: "Feature" as const,
-              properties: { band: "10-15 menit", label: "> 10 - 15 menit" },
-              geometry: { type: "MultiLineString" as const, coordinates: stitchedOuter },
-            },
-          ]
-        : []),
-      ...(stitchedMedium.length
-        ? [
-            {
-              type: "Feature" as const,
-              properties: { band: "5-10 menit", label: "5 - 10 menit" },
-              geometry: { type: "MultiLineString" as const, coordinates: stitchedMedium },
-            },
-          ]
-        : []),
-      ...(stitchedFast.length
-        ? [
-            {
-              type: "Feature" as const,
-              properties: { band: "0-5 menit", label: "≤ 5 menit" },
-              geometry: { type: "MultiLineString" as const, coordinates: stitchedFast },
-            },
-          ]
-        : []),
-    ],
-  };
+  const isochroneRoads: GeoJSON.FeatureCollection = turf.truncate(
+    {
+      type: "FeatureCollection",
+      features: [
+        ...(stitchedOuter.length
+          ? [
+              {
+                type: "Feature" as const,
+                properties: { band: "10-15 menit", label: "> 10 - 15 menit" },
+                geometry: { type: "MultiLineString" as const, coordinates: stitchedOuter },
+              },
+            ]
+          : []),
+        ...(stitchedMedium.length
+          ? [
+              {
+                type: "Feature" as const,
+                properties: { band: "5-10 menit", label: "5 - 10 menit" },
+                geometry: { type: "MultiLineString" as const, coordinates: stitchedMedium },
+              },
+            ]
+          : []),
+        ...(stitchedFast.length
+          ? [
+              {
+                type: "Feature" as const,
+                properties: { band: "0-5 menit", label: "≤ 5 menit" },
+                geometry: { type: "MultiLineString" as const, coordinates: stitchedFast },
+              },
+            ]
+          : []),
+      ],
+    },
+    { precision: 5, coordinates: 2, mutate: true },
+  );
 
   const stationPts = stations.map(() => new Map<string, [number, number]>());
   for (let i = 0; i < nodes.length; i++) {
@@ -716,10 +731,10 @@ function computeRoadIsochroneCached(
   return result;
 }
 
-export function analyzeBufferOnly(params: { stations: SimulationStationInput[]; bufferKm?: number }) {
-  const config = getSystemConfig();
+export async function analyzeBufferOnly(params: { stations: SimulationStationInput[]; bufferKm?: number }) {
+  const config = await getSystemConfig();
   const bufferKm = params.bufferKm ?? config.coverage.activeBufferKm;
-  const { kecMeta } = loadStaticGeometries();
+  const { kecMeta } = await loadStaticGeometries();
   const stations = params.stations.filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lon));
   const buf = computeBufferGeoAndMetrics(stations, bufferKm, kecMeta);
 
@@ -734,14 +749,14 @@ export function analyzeBufferOnly(params: { stations: SimulationStationInput[]; 
   };
 }
 
-export function analyzeCoverage(params: CoverageAnalyzeParams) {
-  const config = getSystemConfig();
+export async function analyzeCoverage(params: CoverageAnalyzeParams) {
+  const config = await getSystemConfig();
   const bufferKm = params.bufferKm ?? config.coverage.activeBufferKm;
   const targetMin = params.targetMin ?? config.coverage.activeTargetMin;
   const speedsKmh = { ...config.coverage.speedsKmh, ...(params.speedsKmh ?? {}) };
   const corridorKm = (config.coverage.roadCorridorMeters || 250) / 1000;
 
-  const data = loadStaticGeometries();
+  const data = await loadStaticGeometries();
   const stations = params.stations.filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lon));
 
   const buf = computeBufferGeoAndMetrics(stations, bufferKm, data.kecMeta);
